@@ -20,6 +20,7 @@
   function normalize() {
     const base = "https://project55motors.co.uk";
     const path = (location.pathname || "/").toLowerCase();
+    if (path.startsWith("/stock/")) return;
 
     // Vehicle pages keep query-string canonical (id is the unique key)
     if (path.endsWith("/vehicle.html")) {
