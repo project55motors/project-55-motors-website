@@ -106,8 +106,8 @@
   }
 
   function formatPrice(value) {
-    const n = Number(value);
-    if (!Number.isFinite(n)) return "POA";
+    const n = Number(String(value ?? "").replace(/[£,]/g, ""));
+    if (!Number.isFinite(n) || n <= 0) return "POA";
     return `£${n.toLocaleString("en-GB")}`;
   }
 
@@ -1090,6 +1090,8 @@
     link.href = query ? `/part-exchange?${query}` : "/part-exchange";
   }
 
+  const isStockPage = window.location.pathname.startsWith("/stock/");
+
   /* ---------- Main render ---------- */
 
   function renderVehicle(rec) {
@@ -1114,7 +1116,7 @@
 
 
     // Basic SEO / social metadata (per vehicle)
-    try {
+    if (!isStockPage) try {
       const title = `${f.Make_Model || "Vehicle"} | Project 55 Motors`;
       document.title = title;
 
@@ -1152,7 +1154,14 @@
       } catch (_) {}
     } catch (_) {}
 
-    renderDescriptionSections(f.Full_Description);
+    const mileage = formatMileage(f.Mileage);
+    const status = st.replace(/_/g, " ");
+    setText("#vehicle-summary", [
+      `Availability: ${status}`,
+      mileage && `${mileage} miles`,
+      "Cleobury Mortimer, South Shropshire"
+    ].filter(Boolean).join(" • "));
+    renderDescriptionSections(f.Full_Description || f.Short_Description);
 
     // Images
     const photos = Array.isArray(f.Photos) ? f.Photos : [];
@@ -1278,7 +1287,7 @@ Link: ${vehicleUrl}`;
   }
 
   // Canonical URL (supports shareable vehicle URLs)
-  try {
+  if (!isStockPage) try {
     const base = "https://project55motors.co.uk";
     const canonicalHref = `${base}/vehicle?id=${encodeURIComponent(id)}`;
     let canonical = document.querySelector('link[rel="canonical"]');
