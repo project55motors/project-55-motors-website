@@ -2,7 +2,9 @@
 
 Sales on or after 1 November 2026 require the applicable purchase and sale checks even when a vehicle was acquired before registration or before the stock-book software upgrade. Cars record creation time and software activation time do not supply an accounting date or grant an exemption.
 
-This change is prepared for review. The admin Worker was manually deployed, so the repository source must be compared with the exact deployed version before replacement. The production ledger schema/bindings and any production-only AI changes remain unverified. No live financial backfill is included.
+This change is prepared for review. The admin Worker was manually deployed, so the repository source must be compared with the exact deployed version before replacement. The exact deployed code, remaining dependencies and any production-only AI changes still require verification. No live financial backfill is included.
+
+The owner supplied the production definitions of `vat_stock` and `vat_audit` on 7 December 2026. Their columns, constraints and timestamp defaults are compatible with the prepared ledger/audit operations. The tests now use those two definitions, including `vat_stock.created_at` and `vat_audit.at`, without a `vat_config` table. New-car creation checks the actual required schema and no longer depends on a software activation date. This confirms these table definitions only; deployed source, existing JSON payloads and other dependencies remain to be checked.
 
 ## Complete files to preserve in iCloud
 
@@ -54,7 +56,7 @@ Diagnose such an interruption read-only with `SELECT car_id, generation FROM vat
 
 Use Node 24 or later and run `npm test`. Worker tests use in-memory SQLite implementing D1 atomic batches, synthetic Airtable records, KV sessions and mocked OpenAI; unknown network destinations fail. Dashboard unit tests execute actual functions. Optional real Chromium tests use intercepted local-only requests; they run when Playwright and Chromium are available and skip explicitly otherwise. Set `CHROMIUM_PATH` if the browser is not `/usr/bin/chromium`.
 
-The final local run passed **74 tests with no failures or skips**: 49 Worker, 20 dashboard unit and 5 real Chromium cases. Both JavaScript syntax checks and `git diff --check` passed. Tests cover original stock-on-hand purchases, required facts and VAT dates/calculations, recovery, historical review/revocation, report boundaries, duplicate requests, atomic audit rollback, status-sync retry and deterministic reopen/completion races.
+The final local run passed **76 tests with no failures or skips**: 51 Worker, 20 dashboard unit and 5 real Chromium cases. Both JavaScript syntax checks and `git diff --check` passed. Tests cover original stock-on-hand purchases, required facts and VAT dates/calculations, recovery, historical review/revocation, report boundaries, duplicate requests, atomic audit rollback, status-sync retry and deterministic reopen/completion races.
 
 The AI checksum fixture records the unmodified repository baseline at commit `79e13864fe7c024af6bd897f779aaddd42d108a4`; it verifies source preservation alongside mocked AI operations. It does not establish parity with an unseen deployed Worker. Browser dashboard scripts are checked as classic scripts, while the Worker is an ES module.
 

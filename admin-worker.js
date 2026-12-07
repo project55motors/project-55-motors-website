@@ -420,6 +420,8 @@ export default {
     if (path === "/api/create" && req.method === "POST") {
       const body = await req.json().catch(() => ({}));
       if (!env.VAT_DB) return json({error:'Private stock book must be configured before adding new vehicles.'},503);
+      try {await vatHistoricalSchema(env.VAT_DB);}
+      catch(e) {return json({error:e.message},503);}
       if(!/^[0-9a-f-]{36}$/i.test(String(body.requestKey||''))) return json({error:'A valid purchase request key is required. Reopen the new-car form.'},400);
       const previous = await env.VAT_DB.prepare('SELECT car_id FROM vat_stock WHERE request_key=?').bind(body.requestKey).first();
       if(previous) {
@@ -435,8 +437,6 @@ export default {
       const rawFields = advert.fields;
       purchaseCheck.data.advert = rawFields;
       if (['Sold','Reserved'].includes(normaliseStatusForAirtable(rawFields.Status))) return json({error:'Create the purchase first, then complete its sale from Accounts.'},409);
-      const boundary = await env.VAT_DB.prepare("SELECT value FROM vat_config WHERE key='activated_at'").first();
-      if(!boundary) return json({error:'Run the private stock-book schema before creating cars.'},503);
       const duplicate=await env.VAT_DB.prepare("SELECT stock_no FROM vat_stock WHERE completed_at IS NULL AND upper(json_extract(data,'$.vin'))=?").bind(purchaseCheck.data.vin).first();
       if(duplicate)return json({error:'An open purchase already uses this VIN. Check the existing stock-book entry before adding another.',errors:{vin:'Already recorded on open stock '+duplicate.stock_no}},409);
       const pendingId = `pending:${crypto.randomUUID()}`;

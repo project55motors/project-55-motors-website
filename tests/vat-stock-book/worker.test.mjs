@@ -688,3 +688,52 @@ test('a stale reopener cannot overwrite Sold after VAT completion has issued the
   assert.equal(h.db.audit('sale_completed').length,1);
   assert.ok(h.mutations().every(req=>req.body.fields.Status!=='Available'));
 });
+
+test('new purchase creation works with the supplied core schema and no vat_config table', async t => {
+  const h=harness(t,[]);
+  const config=h.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='vat_config'").get();
+  assert.equal(config,undefined);
+  const payload={
+    fields:{Make_Model:'Synthetic Test Vehicle',Registration:'TEST 001',VIN:'SYNTHETICVIN000001',Status:'Available',Price:99999},
+    purchase:purchase(),requestKey:'00000000-0000-4000-8000-000000000001'
+  };
+  const created=await h.call('/api/create',payload);
+  assert.equal(created.status,200);
+  assert.ok(created.body.id);
+  assert.equal(h.cars.size,1);
+  const rows=h.db.rows();
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].car_id,created.body.id);
+  assert.equal(rows[0].request_key,payload.requestKey);
+  assert.ok(!rows[0].car_id.startsWith('pending:'));
+  assert.equal(JSON.parse(rows[0].data).purchasePrice,'6000.00');
+  assert.match(rows[0].created_at,/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  const audit=h.db.audit('purchase_created');
+  assert.equal(audit.length,1);
+  assert.equal(audit[0].car_id,created.body.id);
+  assert.match(audit[0].at,/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.equal(audit[0].recorded_at,undefined);
+  const replay=await h.call('/api/create',payload);
+  assert.equal(replay.status,200);
+  assert.equal(replay.body.id,created.body.id);
+  assert.equal(h.cars.size,1);
+  assert.equal(h.db.rows().length,1);
+  assert.equal(h.db.audit('purchase_created').length,1);
+  assert.equal(h.mutations().length,1);
+  assert.equal(h.mutations()[0].method,'POST');
+  assert.equal(h.mutations()[0].body.fields.purchasePrice,undefined);
+});
+
+test('new purchase creation fails before a claim or Cars write when the historical migration is missing', async t => {
+  const h=harness(t,[],{historicalMigration:false});
+  const result=await h.call('/api/create',{
+    fields:{Make_Model:'Synthetic Test Vehicle',Registration:'TEST 001',VIN:'SYNTHETICVIN000001',Status:'Available'},
+    purchase:purchase(),requestKey:'00000000-0000-4000-8000-000000000001'
+  });
+  assert.equal(result.status,503);
+  assert.match(result.body.error,/migration/i);
+  assert.equal(h.db.rows().length,0);
+  assert.equal(h.db.audit().length,0);
+  assert.equal(h.cars.size,0);
+  assert.equal(h.mutations().length,0);
+});
