@@ -279,8 +279,8 @@ test('Sold recovery remains visible outside purchase/sale date and VAT treatment
   document.getElementById('vatDateBasis').value = 'saleDate';
   document.getElementById('vatClassFilter').value = 'qualifying';
   const calls = [], historicalCalls = [];
-  const ctx = context(['loadVatStock', 'renderVatStock', 'renderVatRecovery', 'renderVatReviewedHistorical', 'vatFilteredRecords', 'escapeHtml'], {
-    document, vatRecords: [], vatRecovery: [], vatReviewedHistorical: [],
+  const ctx = context(['loadVatStock', 'renderVatStock', 'renderVatRecovery', 'vatFilteredRecords', 'escapeHtml'], {
+    document, vatRecords: [], vatRecovery: [],
     vatRangeLabel: () => '2099 only',
     vatRequest: async () => ({ records: [{ car_id: 'recComplete', completed_at: '2026-12-05', stock_no: 1, data: { saleDate: '2026-12-05', purchaseDate: '2026-10-01', purchaseClass: 'margin' } }], recovery: [{ car_id: 'recOld', description: '<img src=x onerror=alert(1)>', registration: 'TEST-001', reason: 'Missing record' }] }),
     openVat: (...args) => calls.push(args),
@@ -304,18 +304,35 @@ test('Sold recovery remains visible outside purchase/sale date and VAT treatment
 test('a failed recovery read clears stale audit data and does not claim an empty audit', async () => {
   const document = documentStub();
   const ctx = context(['loadVatStock'], {
-    document, vatRecords: [{ car_id: 'old' }], vatRecovery: [{ car_id: 'old' }], vatReviewedHistorical: [{ car_id: 'old' }],
+    document, vatRecords: [{ car_id: 'old' }], vatRecovery: [{ car_id: 'old' }],
     vatRequest: async () => { throw new Error('Second Airtable page unavailable'); },
     renderVatStock: () => assert.fail('A partial audit cannot be rendered as complete'),
     renderVatRecovery: () => assert.fail('A partial audit cannot be rendered as complete'),
-    renderVatReviewedHistorical: () => assert.fail('A partial audit cannot be rendered as complete'),
   });
   await ctx.loadVatStock();
   assert.deepEqual(plain(ctx.vatRecords), []);
   assert.deepEqual(plain(ctx.vatRecovery), []);
-  assert.deepEqual(plain(ctx.vatReviewedHistorical), []);
   assert.match(document.getElementById('vatRecoveryRows').textContent, /unavailable/);
-  assert.match(document.getElementById('vatReviewedHistoricalRows').textContent, /unavailable/);
+});
+
+test('VAT Stock Book omits reviewed pre-registration history returned by the private API', async () => {
+  const document = documentStub();
+  document.getElementById('vatDateBasis').value = 'purchaseDate';
+  const ctx = context(['loadVatStock', 'renderVatStock', 'renderVatRecovery', 'vatFilteredRecords', 'escapeHtml'], {
+    document, vatRecords: [], vatRecovery: [], vatRangeLabel: () => 'All VAT entries',
+    vatRequest: async () => ({
+      records: [], recovery: [],
+      reviewedHistorical: [{ car_id: 'recHistorical', description: 'SYNTHETIC PRIOR SALE', registration: 'TEST-002', sale_date: '2026-10-31', evidence: 'SYNTHETIC RETAINED EVIDENCE' }],
+    }),
+  });
+  await ctx.loadVatStock();
+  const rendered = [...document.elements.values()].map(element => element.innerHTML + element.textContent).join('\n');
+  assert.doesNotMatch(rendered, /SYNTHETIC PRIOR SALE|TEST-002|SYNTHETIC RETAINED EVIDENCE/);
+  assert.equal(document.elements.has('vatReviewedHistoricalRows'), false);
+  assert.equal(document.getElementById('vatRecoveryRows').children.length, 0);
+  assert.deepEqual(plain(ctx.vatRecords), []);
+  const html = readFileSync(new URL('../../admin-dashboard.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /id=["']vatReviewedHistorical(?:Rows|Title)?["']/);
 });
 
 test('an active historical review opens its review controls instead of a VAT draft', async () => {
@@ -363,7 +380,9 @@ test('a rejected historical review preserves the entered date, evidence and dirt
   };
   document.getElementById('vatHistoricalForm').elements = { namedItem: key => fields[key] };
   const buttons = [new Element(), new Element()];
-  document.getElementById('vatHistoryDialog').querySelectorAll = () => buttons;
+  const dialog = document.getElementById('vatHistoryDialog');
+  dialog.open = true; dialog.querySelectorAll = () => buttons;
+  dialog.close = () => assert.fail('A rejected review must remain open for correction');
   const requests = [], errors = [];
   const ctx = context(['saveHistoricalReview'], {
     document, vatHistoricalCar: 'recHistorical', vatHistoricalDirty: true,
@@ -375,7 +394,38 @@ test('a rejected historical review preserves the entered date, evidence and dirt
   assert.deepEqual(plain(requests), [{ path: 'car/recHistorical/historical-review', body: { saleDate: '2026-11-01', evidence: fields.evidence.value, confirmed: true } }]);
   assert.equal(fields.saleDate.value, '2026-11-01');
   assert.equal(ctx.vatHistoricalDirty, true);
+  assert.equal(dialog.open, true);
   assert.equal(errors[0].fields.saleDate, 'Must be before 1 November');
+  assert.ok(buttons.every(button => button.disabled === false));
+});
+
+test('saving a historical exclusion closes the dialog and refreshes VAT without opening review details', async () => {
+  const document = documentStub();
+  const fields = {
+    saleDate: { value: '2026-10-31' }, evidence: { value: 'SYNTHETIC retained sale document' }, confirmed: { checked: true },
+  };
+  document.getElementById('vatHistoricalForm').elements = { namedItem: key => fields[key] };
+  const buttons = [new Element(), new Element()];
+  const dialog = document.getElementById('vatHistoryDialog');
+  dialog.open = true; dialog.querySelectorAll = () => buttons;
+  let closeCount = 0;
+  dialog.close = () => { dialog.open = false; closeCount++; };
+  const calls = [];
+  const ctx = context(['saveHistoricalReview'], {
+    document, vatHistoricalCar: 'recHistorical', vatHistoricalDirty: true,
+    vatRequest: async (path, body) => { calls.push({ path, body: plain(body) }); return { ok: true }; },
+    loadVatStock: async () => {
+      assert.equal(dialog.open, false, 'The form closes after the confirmed save');
+      calls.push('refresh-vat'); document.getElementById('vatReportNote').textContent = '0 entries';
+    },
+    openHistoricalReview: () => assert.fail('Success must not reopen historical facts and revoke controls'),
+    historicalReviewErrors: error => assert.fail(error.message),
+  });
+  await ctx.saveHistoricalReview();
+  assert.deepEqual(calls, [{ path: 'car/recHistorical/historical-review', body: { saleDate: '2026-10-31', evidence: fields.evidence.value, confirmed: true } }, 'refresh-vat']);
+  assert.equal(closeCount, 1);
+  assert.equal(dialog.open, false);
+  assert.equal(ctx.vatHistoricalDirty, false);
   assert.ok(buttons.every(button => button.disabled === false));
 });
 
@@ -398,21 +448,29 @@ test('revocation sends the exact review ID and reason then reopens accounting re
   assert.equal(buttons[0].disabled, false);
 });
 
-test('reviewed historical outcomes render as text in a separate list with review controls', async () => {
+test('Accounts still exposes safe review facts and revocation for an active exclusion', async () => {
   const document = documentStub();
-  const calls = [];
-  const ctx = context(['renderVatReviewedHistorical'], {
-    document,
-    vatReviewedHistorical: [{ car_id: 'recHistorical', description: '<svg onload=alert(1)>', registration: 'TEST-002', sale_date: '2026-10-31', evidence: '<script>inert test evidence</script>', actor: 'Synthetic reviewer', reviewed_at: '2026-12-07T10:00:00Z' }],
-    openHistoricalReview: id => calls.push(id),
+  const form = document.getElementById('vatHistoricalForm');
+  form.reset = () => {}; form.querySelectorAll = () => [];
+  const dialog = document.getElementById('vatHistoryDialog');
+  dialog.showModal = () => { dialog.open = true; };
+  const ctx = context(['openHistoricalReview', 'normaliseStatus'], {
+    document, lastCars: [], vatHistoricalCar: null, vatHistoricalReview: null, vatHistoricalDirty: true,
+    historicalReviewStatus() {},
   });
-  ctx.renderVatReviewedHistorical();
-  const card = document.getElementById('vatReviewedHistoricalRows').children[0];
-  assert.equal(card.children[0].textContent, '<svg onload=alert(1)>');
-  assert.match(card.children[2].textContent, /<script>inert test evidence<\/script>/);
-  assert.equal(card.innerHTML, '');
-  await card.children[3].events.click();
-  assert.deepEqual(calls, ['recHistorical']);
+  await ctx.openHistoricalReview('recHistorical', {
+    record: null, vehicle: { Status: 'Sold', Make_Model: 'Synthetic test car' },
+    historicalReview: { active: true, review_id: 'synthetic-review', sale_date: '2026-10-31', evidence: '<script>inert synthetic evidence</script>', actor: 'Synthetic reviewer', reviewed_at: '2026-12-07T10:00:00Z' },
+  });
+  assert.equal(document.getElementById('vatHistoricalEntry').hidden, true);
+  assert.equal(document.getElementById('vatHistoricalOutcome').hidden, false);
+  assert.equal(document.getElementById('vatHistoricalSave').hidden, true);
+  assert.equal(document.getElementById('vatHistoricalRevoke').hidden, false);
+  assert.equal(document.getElementById('vatHistoricalReason').focused, true);
+  const facts = document.getElementById('vatHistoricalFacts');
+  assert.equal(facts.children[3].textContent, '<script>inert synthetic evidence</script>');
+  assert.equal(facts.innerHTML, '');
+  assert.equal(dialog.open, true);
 });
 
 test('AI review, generation, approval and associated event wiring are byte-preserved from captured production dashboard', () => {

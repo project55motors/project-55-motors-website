@@ -121,7 +121,7 @@ test('real Chromium: recovery queue survives report filters; opening preserves S
  }finally{await close();await browser.close();}
 });
 
-test('real Chromium: verified historical review stays separate, preserves failed inputs, and revokes back to recovery',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
+test('real Chromium: verified historical review leaves VAT screen and exports, and Accounts can revoke it',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
  const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
  let review=null;
  const recovery={car_id:'recSold',description:cars[1].Make_Model,registration:cars[1].Registration,vin:cars[1].VIN,reason:'Verify the retained sale evidence.'};
@@ -157,18 +157,29 @@ test('real Chromium: verified historical review stays separate, preserves failed
   assert.equal(await page.locator('#vatHistoricalEvidence').inputValue(),'Retained test invoice HIST-22');
   await page.locator('#vatHistoricalConfirmed').check();
   await page.locator('#vatHistoricalSave').click();
-  await page.waitForSelector('#vatHistoricalOutcome:not([hidden])');
-  assert.match(await page.locator('#vatHistoricalFacts').textContent(),/2026-10-22/);
-  assert.match(await page.locator('#vatHistoricalFacts').textContent(),/HIST-22/);
-  await page.locator('#vatHistoricalClose').click();
+  await page.waitForFunction(()=>!document.getElementById('vatHistoryDialog').open);
+  assert.equal(await page.locator('#vatRecoveryRows .vat-review-card').count(),0);
+  assert.equal(await page.locator('#vatReviewedHistoricalRows,#vatReviewedHistoricalTitle').count(),0);
+  assert.doesNotMatch(await page.locator('#vatStockView').textContent(),/HIST-22|2026-10-22|Reviewed sales before VAT registration/);
   await page.locator('#vatDateFrom').fill('2030-01-01');
   await page.locator('#vatDateFrom').dispatchEvent('change');
   await page.locator('#vatClassFilter').selectOption('margin');
-  assert.equal(await page.locator('#vatReviewedHistoricalRows .vat-review-card').count(),1);
   assert.equal(await page.locator('#vatRecoveryRows .vat-review-card').count(),0);
   assert.equal(await page.locator('#vatStockRows .vat-ledger-row').count(),0);
-  await page.locator('#vatReviewedHistoricalRows button').click();
+  assert.match(await page.locator('#vatReportNote').textContent(),/^0 entries/);
+  const downloadEvent=page.waitForEvent('download');
+  await page.locator('#vatExport').click();
+  const download=await downloadEvent;
+  const exported=await readFile(await download.path(),'utf8');
+  assert.match(exported,/Stock number/);
+  assert.doesNotMatch(exported,/HIST-22|2026-10-22|Example recovered vehicle|SOLD 456/);
+  await page.locator('.admin-tab[data-view="stock"]').click();
+  await page.locator('tr[data-id="recSold"] button').filter({hasText:/^Accounts$/}).click();
   await page.waitForSelector('#vatHistoryDialog[open]');
+  await page.waitForSelector('#vatHistoricalOutcome:not([hidden])');
+  assert.match(await page.locator('#vatHistoricalFacts').textContent(),/2026-10-22/);
+  assert.match(await page.locator('#vatHistoricalFacts').textContent(),/HIST-22/);
+  assert.equal(await page.locator('#vatDialog').evaluate(e=>e.open),false);
   await page.locator('#vatHistoricalRevoke').click();
   await page.waitForSelector('#vatHistoricalReason[aria-invalid="true"]');
   assert.equal(calls.filter(c=>c.path.endsWith('/historical-revoke')).length,0);
@@ -176,7 +187,7 @@ test('real Chromium: verified historical review stays separate, preserves failed
   await page.locator('#vatHistoricalRevoke').click();
   await page.waitForSelector('#vatDialog[open]');
   assert.equal(await page.locator('#vatRecoveryRows .vat-review-card').count(),1);
-  assert.equal(await page.locator('#vatReviewedHistoricalRows .vat-review-card').count(),0);
+  assert.equal(await page.locator('#vatReviewedHistoricalRows,#vatReviewedHistoricalTitle').count(),0);
   assert.equal(await page.locator('[name="advert_Status"]').inputValue(),'Sold');
   await blankAccounting(page);
   assert.equal(calls.filter(c=>c.path.endsWith('/historical-review')).length,2);
