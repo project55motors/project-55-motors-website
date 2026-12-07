@@ -1,0 +1,11 @@
+{
+  "name": "project55-vat-stock-book-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/vat-stock-book/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
