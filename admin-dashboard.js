@@ -817,6 +817,7 @@ function setRowBusy(btn, busy, labelWhileBusy = "Working…") {
 }
 
 async function quickStatusUpdate(id, nextStatus, btn) {
+  if (normaliseStatus(nextStatus) === 'Sold') return markSold(id, btn);
   setRowBusy(btn, true);
 
   try {
@@ -850,8 +851,6 @@ async function quickStatusUpdate(id, nextStatus, btn) {
 
 async function markSold(id, btn) {
   try {
-    const j = await vatRequest('car/'+id);
-    if (j.legacy && !j.record) return quickStatusUpdate(id, 'Sold', btn);
     const tr=table?.querySelector(`tr[data-id="${id}"]`);
     return openVat(id,tr?collectFieldsFromRow(tr):{},'Sale');
   } catch(e) { alert(e.message); }
@@ -1259,10 +1258,8 @@ async function save(id, btn) {
   };
 
   if (fields.Status === 'Sold') {
-    try {
-      const j=await vatRequest('car/'+id);
-      if(!j.legacy || j.record) { await openVat(id, fields,'Sale'); return; }
-    } catch(e) { alert(e.message); return; }
+    await openVat(id, fields, 'Sale');
+    return;
   }
 
   setRowBusy(btn, true);
@@ -1843,11 +1840,17 @@ window.addEventListener("resize", debounce(() => {
 /* PRIVATE STOCK BOOK — no financial data is written to public car fields. */
 let vatActive = null;
 let vatRecords = [];
+let vatRecovery = [];
+let vatReviewedHistorical = [];
+let vatHistoricalCar = null;
+let vatHistoricalReview = null;
+let vatHistoricalDirty = false;
 let vatNewFields = null;
 let vatCreateKey = null;
 let vatAdvert = {};
 let vatDirty = false;
 let vatSection = "Vehicle";
+let vatRecoveringSold = false;
 const vatDialog = document.getElementById('vatDialog');
 const vatForm = document.getElementById('vatForm');
 const vatNote = document.getElementById('vatNote');
@@ -1859,7 +1862,7 @@ const vatFields = [
  ['Purchase','purchaseClass','Supplier VAT classification','class',true],
  ['Purchase','supplierType','Supplier type','supplier',true],
  ['Purchase','supplierName','Seller named on invoice','text',true],
- ['Purchase','supplierAddress','Seller address (optional here; retain on invoice)','textarea',false],
+ ['Purchase','supplierAddress','Seller address on purchase invoice','textarea',true],
  ['Purchase','purchaseInvoice','Purchase invoice / document number','text',true],
  ['Purchase','supplierStockNo','Supplier stock-book number (VAT-registered margin supplier)','text',false],
  ['Purchase','purchaseEvidence','Where the purchase invoice copy is retained','text',true],
@@ -1868,7 +1871,7 @@ const vatFields = [
  ['Purchase','purchaseInvoiceChecked','I hold and have checked the purchase invoice and required seller/buyer details.','check',true],
  ['Purchase','eligibilityConfirmed','Margin only: this is an eligible used vehicle, with no VAT charged separately, and the required Margin Scheme wording is on the VAT-registered seller’s invoice.','check',false],
  ['Deposit','depositDate','Deposit received on','date',false],['Deposit','depositAmount','Deposit received (£)','money',false],['Deposit','depositReference','Deposit payment reference','text',false],
- ['Sale','buyerName','Buyer’s full name / business','text',false],['Sale','buyerAddress','Buyer address (optional here; held in Zoho)','textarea',false],
+ ['Sale','buyerName','Buyer’s full name / business','text',false],['Sale','buyerAddress','Buyer address on sales invoice','textarea',false],
  ['Sale','saleDate','Completed sale date','date',false],['Sale','salePrice','Total sale consideration, including any part exchange (£)','money',false],
  ['Sale','salesInvoice','Zoho sales invoice number','text',false],
  ['Sale','vatRecorded','VAT recorded in Zoho (£, optional penny-rounding check)','money',false],
@@ -1888,7 +1891,7 @@ function vatControl(k,label,type,value,required) {
  let control='';
  if(type==='textarea')control=`<textarea ${base} rows="3" maxlength="4000">${escapeHtml(value??'')}</textarea>`;
  else if(['class','supplier','fuel','gearbox','availability'].includes(type)) {
-  const extraOptions={fuel:fuelOptions.map(v=>[v,v]),gearbox:transmissionOptions.map(v=>[v,v]),availability:[['In_prep','In preparation'],['Available','Available'],['Arriving_soon','Arriving soon'],['Reserved','Reserved — deposit must be recorded'],['Inactive','Hidden / inactive'],...(vatActive?.completed_at?[['Sold','Sold — completed']]:[])]};
+  const extraOptions={fuel:fuelOptions.map(v=>[v,v]),gearbox:transmissionOptions.map(v=>[v,v]),availability:[['In_prep','In preparation'],['Available','Available'],['Arriving_soon','Arriving soon'],['Reserved','Reserved — deposit must be recorded'],['Inactive','Hidden / inactive'],...(vatActive?.completed_at||vatRecoveringSold?[['Sold',vatActive?.completed_at?'Sold — completed':'Sold — accounting review pending']]:[])]};
   const opts=extraOptions[type]||(type==='class'?[['','Select classification'],['margin','VAT Margin'],['qualifying','VAT qualifying — normal VAT'],['unconfirmed','Other / unconfirmed — cannot complete sale']]:[['','Select supplier type'],['vat_registered','VAT-registered business'],['private','Private seller'],['other','Other — check eligibility']]);
   control=`<select ${base}>${opts.map(([v,t])=>`<option value="${v}" ${value===v?'selected':''}>${t}</option>`).join('')}</select>`;
  }else control=`<input ${base} type="${type==='money'?'text':type}" ${type==='money'?'inputmode="decimal" placeholder="0.00"':''} maxlength="4000" value="${escapeHtml(value??'')}">`;
@@ -1907,11 +1910,17 @@ function vatDraw(data={},isNew=false) {
  vatDialog.classList.toggle('vat-new',isNew);
  vatForm.innerHTML=['Vehicle','Purchase','Advert','Deposit','Sale'].filter(group=>!isNew||['Vehicle','Purchase','Advert'].includes(group)).map((g,i)=>`<fieldset id="vat-section-${g}" role="tabpanel" aria-labelledby="vat-tab-${g}"><legend><span>0${i+1}</span> ${g==='Sale'?'Sale stock-book check':g}</legend>${g==='Purchase'?'<p class="vat-help">Use the supplier invoice, not the auction listing. Enter eligible vehicle consideration; check auction fees against their invoice treatment. Exclude repair and preparation costs from the Margin Scheme purchase price. Retain the invoice copy for at least six years, and longer while unsold.</p>':''}${g==='Deposit'?'<p class="vat-help">A deposit reserves the vehicle; it does not complete the sale. Review its VAT tax point in Zoho when received.</p>':''}${g==='Sale'?'<p class="vat-help">Record the completed sale date, buyer, total consideration, Zoho invoice number and evidence reference. Invoices are managed in Zoho; this system checks the stock-book record. Use the agreed total, not the advertised price. Standard-rate UK transactions only. Other rates, imports, linked insurance and special cases need separate review.</p>':''}<div class="vat-grid">${g==='Advert'?vatAdvertFields.map(([,k,l,t])=>vatControl('advert_'+k,l,t,vatAdvert[k],false)).join(''):vatFields.filter(f=>f[0]===g).map(([,k,l,t,r])=>vatControl(k,l,t,data[k],r)).join('')}</div></fieldset>`).join('');
  document.getElementById('vatSections').innerHTML=['Vehicle','Purchase','Advert',...(!isNew?['Deposit','Sale']:[])].map(g=>`<button type="button" class="vat-section-link" id="vat-tab-${g}" role="tab" aria-controls="vat-section-${g}" data-section="${g}">${g}</button>`).join('');
- document.getElementById('vatSave').textContent=isNew?'Create car & purchase record':'Save vehicle record';
- for(const id of ['vatComplete','vatReserve'])document.getElementById(id).hidden=isNew||!!vatActive?.completed_at;
+ document.getElementById('vatSave').textContent=isNew?'Create car & purchase record':vatActive?.stock_no==null?'Record purchase for this vehicle':'Save vehicle record';
+ document.getElementById('vatComplete').hidden=isNew||!!vatActive?.completed_at;
+ document.getElementById('vatReserve').hidden=isNew||!!vatActive?.completed_at||vatRecoveringSold;
+ document.getElementById('vatHistoricalReview').hidden=!vatRecoveringSold;
  document.getElementById('vatSave').hidden=!!vatActive?.completed_at;
  document.getElementById('vatSync').hidden=!vatActive?.completed_at||!!vatActive?.synced;
- if(!isNew){for(const k of ['description','registration','vin'])vatForm.elements.namedItem(k).readOnly=true;vatForm.elements.namedItem('unregistered').disabled=true;}
+ if(!isNew){
+  for(const k of ['description','registration','vin'])vatForm.elements.namedItem(k).readOnly=vatActive?.stock_no!=null||!!vatActive?.data[k];
+  vatForm.elements.namedItem('unregistered').disabled=vatActive?.stock_no!=null||!!vatActive?.data.registration;
+ }
+ if(vatRecoveringSold)vatForm.elements.namedItem('advert_Status').disabled=true;
  if(vatActive?.completed_at)vatForm.querySelectorAll('input,select,textarea').forEach(e=>e.disabled=true);
  const preview=document.createElement('div');preview.id='vatCalculationPreview';preview.className='vat-help';vatForm.appendChild(preview);vatPreview();
  vatActivateSection(vatSection,false);vatDateLimits();
@@ -1931,34 +1940,63 @@ function vatShow(title){document.getElementById('vatTitle').textContent=title;va
 async function openVat(id, pendingFields = {}, section = 'Vehicle') {
  try {
   const j=await vatRequest('car/'+id);
-  if(j.legacy&&!j.record){alert('Historical vehicle: no new accounting entry is required. Existing stock controls remain available.');return;}
-  if(!j.record){alert('This new vehicle needs its private ledger link restored before it can be sold. See the release recovery instructions.');return;}
-  vatSection=section;vatActive=j.record;vatNewFields=null;vatAdvert={...(lastCars.find(c=>c.id===id)||{}),...(j.vehicle||{}),...(j.record.advert_pending?j.record.data.advert||{}:{}),...pendingFields};if(vatAdvert.Status==='Sold'&&!j.record.completed_at)vatAdvert.Status=normaliseStatus(lastCars.find(c=>c.id===id)?.Status||'Available');vatDraw(j.record.data);vatShow(`Stock ${String(j.record.stock_no).padStart(6,'0')} · ${j.record.data.description}`);
-  vatStatus(j.record.completed_at?`Stock-book entry completed · Zoho invoice ${j.record.snapshot.salesInvoice}. ${j.record.synced?'Website status synchronised.':'Website status sync pending — use Retry website sync.'}`:'Purchase recorded. Add sale details when ready; required fields are checked again before completion.');
+  const current={...(lastCars.find(c=>c.id===id)||{}),...(j.vehicle||{})};
+  if(j.historicalReview?.active){await openHistoricalReview(id,j);return;}
+  vatSection=section;
+  vatActive=j.record||{car_id:id,stock_no:null,revision:null,completed_at:null,data:{description:current.Make_Model||'',registration:current.Registration||'',vin:current.VIN||''}};
+  vatRecoveringSold=normaliseStatus(current.Status)==='Sold'&&!vatActive.completed_at;
+  vatNewFields=null;
+  vatAdvert={...current,...(j.record?.advert_pending?j.record.data.advert||{}:{}),...pendingFields};
+  // A Sold selection opens the check; it never becomes a draft advert status.
+  // An already-Sold recovery retains the actual website status throughout.
+  if(vatRecoveringSold)vatAdvert.Status='Sold';
+  else if(vatAdvert.Status==='Sold'&&!vatActive.completed_at)vatAdvert.Status=current.Status||'';
+  vatDraw(vatActive.data);
+  vatShow(vatActive.stock_no==null?`Record purchase · ${vatActive.data.description}`:`Stock ${String(vatActive.stock_no).padStart(6,'0')} · ${vatActive.data.description}`);
+  vatStatus(vatActive.completed_at?`Stock-book entry completed · Zoho invoice ${vatActive.snapshot.salesInvoice}. ${vatActive.synced?'Website status synchronised.':'Website status sync pending — use Retry website sync.'}`:vatRecoveringSold?'Already Sold: verify the actual sale date against the invoice. For sales on or after 1 November 2026, record the original purchase and completed sale details. Earlier sales need separate historical review. Unknown facts stay blank; saving a purchase does not change the Sold status.':vatActive.stock_no==null?'This vehicle needs its original purchase details, even if acquired before the VAT upgrade. Enter verified invoice information; no accounting dates or prices have been assumed. Complete the sale check before marking Sold.':'Purchase recorded. Add sale details when ready; required fields are checked again before completion.');
  }catch(e){alert(e.message);}
 }
 window.openVat=openVat;
 async function beginVatPurchase(fields) {
- vatSection='Vehicle';vatActive=null;vatNewFields=fields;vatAdvert={...fields};vatCreateKey=crypto.randomUUID();vatDraw({description:fields.Make_Model,registration:fields.Registration,vin:fields.VIN,purchaseDate:new Date().toLocaleDateString('en-CA',{timeZone:'Europe/London'}),supplierType:'vat_registered'},true);
- vatShow('New acquisition');vatStatus('Complete the purchase record. Advert details are carried across automatically.');
+ vatSection='Vehicle';vatActive=null;vatRecoveringSold=false;vatNewFields=fields;vatAdvert={...fields};vatCreateKey=crypto.randomUUID();
+ vatDraw({description:fields.Make_Model,registration:fields.Registration,vin:fields.VIN},true);
+ vatShow('New acquisition');vatStatus('Complete the purchase record from the invoice. Advert details are carried across; dates, consideration and supplier classification must be entered.');
 }
 async function vatCommit(complete=false,reserve=false) {
  const buttons=vatDialog.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);
  try {
   const data=vatCollect();
   const vehicle={...vatAdvertCollect(),Make_Model:data.description,Registration:data.registration,VIN:data.vin};
-  if(complete&&!confirm('Check this completed sale against its Zoho invoice and mark Sold? The stock-book record will be locked. No invoice will be created.'))return;
+  if(vatRecoveringSold)vehicle.Status='Sold';
+  if(complete&&!confirm(vatRecoveringSold?'Complete the accounting recovery using the original purchase records and verified Zoho sales invoice? The vehicle stays Sold and the stock-book record will be locked.':'Check this completed sale against its Zoho invoice and mark Sold? The stock-book record will be locked. No invoice will be created.'))return;
   let out;
   if(vatNewFields){
    const r=await fetch('/api/create',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:vehicle,purchase:data,requestKey:vatCreateKey})});
    out=await r.json();if(!r.ok){const e=new Error(out.error||'Create failed');e.fields=out.errors;throw e;}
    newCarDraft=null;vatDirty=false;vatDialog.close();await loadStock();refreshPublicStockCache();await openVat(out.id);return;
   }
+  if(vatActive.stock_no==null){
+   out=await vatRequest(`car/${vatActive.car_id}/enrol`,{data,vehicle});
+   if(out.alreadyEnrolled)throw new Error('Another request has already recorded this purchase. Your entries are still shown; copy any unsaved details, then reopen Accounts to review the current record.');
+   vatActive=out.record;
+   for(const key of ['description','registration','vin']){
+    const field=vatForm.elements.namedItem(key);if(field)field.readOnly=true;
+   }
+   const unregistered=vatForm.elements.namedItem('unregistered');if(unregistered)unregistered.disabled=true;
+   document.getElementById('vatSave').textContent='Save vehicle record';
+   // Keep the form untouched until the sale passes validation. This preserves
+   // typed sale details if purchase enrollment succeeds but completion fails.
+   if(!complete&&!reserve){
+    vatAdvert=vehicle;vatDirty=false;vatDraw(out.record.data);
+    vatStatus(vatRecoveringSold?'Purchase recorded. The vehicle stays Sold; verify and complete the applicable sale details.':'Original purchase recorded. Complete the sale check when ready.');
+    await loadStock();await loadVatStock();return;
+   }
+  }
   out=await vatRequest(`car/${vatActive.car_id}${complete?'/complete':''}`,{revision:vatActive.revision,data,vehicle});
   vatActive=out.record;vatAdvert=vehicle;vatDirty=false;vatDraw(out.record.data);
   if(reserve){const ok=await quickStatusUpdate(vatActive.car_id,'Reserved');if(!ok){vatStatus('Accounting details saved; reservation status was not updated. Check the deposit details and retry.',true);return;}}
   vatStatus(complete?`Stock-book entry completed · Zoho invoice ${vatActive.snapshot.salesInvoice}. ${out.synced?'Vehicle marked Sold.':'Website sync pending; use Retry website sync.'}`:reserve?'Deposit recorded. Vehicle reserved.':out.vehicleSynced===false?'Stock book saved; advert sync is pending. Reopen and save to retry.':'Vehicle and stock-book details saved.');
-  await loadStock();if(complete)refreshPublicStockCache();
+  await loadStock();await loadVatStock();if(complete)refreshPublicStockCache();
  }catch(e){vatErrors(e);}finally{buttons.forEach(b=>b.disabled=false);}
 }
 function vatClose(){if(vatDirty&&!confirm('Close without saving your accounting changes?'))return;vatDialog.close();vatDirty=false;}
@@ -1971,7 +2009,7 @@ document.getElementById('vatReserve')?.addEventListener('click',()=>vatCommit(fa
 document.getElementById('vatComplete')?.addEventListener('click',()=>vatCommit(true));
 document.getElementById('vatSync')?.addEventListener('click',async()=>{try{await vatRequest(`car/${vatActive.car_id}/sync`,{});await openVatRefresh();await loadStock();refreshPublicStockCache();}catch(e){vatErrors(e);}});
 async function openVatRefresh(){const j=await vatRequest('car/'+vatActive.car_id);vatActive=j.record;vatDraw(vatActive.data);vatStatus(vatActive.synced?'Website status synchronised.':'Still pending — check the Worker configuration and retry.',!vatActive.synced);}
-window.addEventListener('beforeunload',e=>{if(vatDirty){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(vatDirty||vatHistoricalDirty){e.preventDefault();e.returnValue='';}});
 function vatFilteredRecords(records){
  const from=document.getElementById('vatDateFrom').value,to=document.getElementById('vatDateTo').value,basis=document.getElementById('vatDateBasis').value,kind=document.getElementById('vatClassFilter').value;
  if(from&&to&&from>to)throw new Error('The From date must not be after the To date.');
@@ -1981,10 +2019,116 @@ function vatRangeLabel(){return `${document.getElementById('vatDateBasis').selec
 function renderVatStock(){
  const el=document.getElementById('vatStockRows'),note=document.getElementById('vatReportNote');
  try{const records=vatFilteredRecords(vatRecords);note.textContent=`${records.length} entries · ${vatRangeLabel()}`;
- el.innerHTML=records.length?records.map(r=>`<button class="vat-ledger-row" onclick="openVat('${escapeHtml(r.car_id)}')"><span class="vat-number">${String(r.stock_no).padStart(6,'0')}</span><span><strong>${escapeHtml(r.data.description)}</strong><small>${escapeHtml(r.data.registration||r.data.vin)} · ${escapeHtml(r.data.supplierName)}</small></span><span>${r.data.purchaseClass==='margin'?'VAT Margin':r.data.purchaseClass==='qualifying'?'VAT qualifying':'Review required'}</span><span class="vat-pill">${r.completed_at?r.synced?'Completed':'Sync pending':'Purchased'}</span></button>`).join(''):'No entries match this selection. New purchases appear here; historical cars are excluded.';
+ el.innerHTML=records.length?records.map(r=>`<button class="vat-ledger-row" onclick="openVat('${escapeHtml(r.car_id)}')"><span class="vat-number">${String(r.stock_no).padStart(6,'0')}</span><span><strong>${escapeHtml(r.data.description)}</strong><small>${escapeHtml(r.data.registration||r.data.vin)} · ${escapeHtml(r.data.supplierName)}</small></span><span>${r.data.purchaseClass==='margin'?'VAT Margin':r.data.purchaseClass==='qualifying'?'VAT qualifying':'Review required'}</span><span class="vat-pill">${r.completed_at?r.synced?'Completed':'Sync pending':'Purchased'}</span></button>`).join(''):'No stock-book entries match this selection. Review Sold vehicles below for missing accounting records.';
  }catch(e){el.textContent='';note.textContent=e.message;}
 }
-async function loadVatStock(){const el=document.getElementById('vatStockRows');el.textContent='Loading private stock book…';try{vatRecords=(await vatRequest('stock')).records;renderVatStock();}catch(e){el.textContent=e.message;}}
+function renderVatRecovery(){
+ const el=document.getElementById('vatRecoveryRows');if(!el)return;
+ el.replaceChildren();
+ if(!vatRecovery.length){el.textContent='No Sold vehicles are awaiting an accounting or historical-sale review.';return;}
+ for(const item of vatRecovery){
+  const card=document.createElement('article');card.className='vat-review-card';
+  const name=document.createElement('strong');name.textContent=item.description||'Vehicle';
+  const identity=document.createElement('p');identity.textContent=item.registration||item.vin||item.car_id;
+  const reason=document.createElement('p');reason.className='admin-muted';reason.textContent=item.reason||'Verify the invoice sale date and applicable accounting records.';
+  const actions=document.createElement('div');actions.className='vat-actions';
+  const accounts=document.createElement('button');accounts.type='button';accounts.className='admin-btn primary';accounts.textContent='Record purchase and sale';accounts.addEventListener('click',()=>openVat(item.car_id,{},'Sale'));
+  const historical=document.createElement('button');historical.type='button';historical.className='admin-btn ghost';historical.textContent='Review sale before VAT registration';historical.addEventListener('click',()=>openHistoricalReview(item.car_id));
+  actions.append(accounts,historical);card.append(name,identity,reason,actions);el.appendChild(card);
+ }
+}
+function renderVatReviewedHistorical(){
+ const el=document.getElementById('vatReviewedHistoricalRows');if(!el)return;
+ el.replaceChildren();
+ if(!vatReviewedHistorical.length){el.textContent='No active historical-sale reviews.';return;}
+ for(const item of vatReviewedHistorical){
+  const card=document.createElement('article');card.className='vat-review-card';
+  const title=document.createElement('strong');title.textContent=item.description||item.registration||item.car_id;
+  const identity=document.createElement('p');identity.textContent=item.registration||item.vin||item.car_id;
+  const facts=document.createElement('p');facts.className='admin-muted';facts.textContent=`Verified sale date: ${item.sale_date} · Evidence: ${item.evidence} · Reviewed by ${item.actor} at ${item.reviewed_at}`;
+  const button=document.createElement('button');button.type='button';button.className='admin-btn ghost';button.textContent='View review / revoke';button.addEventListener('click',()=>openHistoricalReview(item.car_id));
+  card.append(title,identity,facts,button);el.appendChild(card);
+ }
+}
+async function loadVatStock(){
+ const el=document.getElementById('vatStockRows'),recovery=document.getElementById('vatRecoveryRows'),historical=document.getElementById('vatReviewedHistoricalRows');
+ el.textContent='Loading private stock book…';if(recovery)recovery.textContent='Checking all Sold vehicles…';if(historical)historical.textContent='Loading historical-sale reviews…';
+ try{const out=await vatRequest('stock');vatRecords=out.records||[];vatRecovery=out.recovery||[];vatReviewedHistorical=out.reviewedHistorical||[];renderVatStock();renderVatRecovery();renderVatReviewedHistorical();}
+ catch(e){vatRecords=[];vatRecovery=[];vatReviewedHistorical=[];el.textContent=e.message;if(recovery)recovery.textContent='Recovery check unavailable. Refresh to retry; no complete audit is assumed.';if(historical)historical.textContent='Historical-sale review check unavailable. Refresh to retry.';}
+}
+function historicalReviewStatus(message,bad=false){
+ const note=document.getElementById('vatHistoricalNote');note.textContent=message;note.classList.toggle('vat-error',bad);
+}
+function historicalReviewErrors(error){
+ const form=document.getElementById('vatHistoricalForm');
+ for(const field of form.querySelectorAll('[aria-invalid]'))field.removeAttribute('aria-invalid');
+ for(const hint of form.querySelectorAll('[data-history-error]'))hint.textContent='';
+ let first;
+ for(const [key,message]of Object.entries(error.fields||{})){
+  const field=form.elements.namedItem(key),hint=form.querySelector(`[data-history-error="${key}"]`);
+  if(field){field.setAttribute('aria-invalid','true');first||=field;}if(hint)hint.textContent=message;
+ }
+ historicalReviewStatus(error.message||'Historical-sale review could not be saved.',true);first?.focus();
+}
+async function openHistoricalReview(id,loaded){
+ try{
+  const out=loaded||await vatRequest('car/'+id),vehicle=out.vehicle||lastCars.find(c=>c.id===id)||{};
+  if(!out.historicalReview?.active&&(normaliseStatus(vehicle.Status)!=='Sold'||out.record?.completed_at)){alert('Historical-sale review is available only for a Sold vehicle without a completed VAT entry.');return;}
+  vatHistoricalCar=id;vatHistoricalReview=out.historicalReview?.active?out.historicalReview:null;
+  const dialog=document.getElementById('vatHistoryDialog'),form=document.getElementById('vatHistoricalForm');form.reset();
+  for(const field of form.querySelectorAll('[aria-invalid]'))field.removeAttribute('aria-invalid');
+  for(const hint of form.querySelectorAll('[data-history-error]'))hint.textContent='';
+  document.getElementById('vatHistoricalTitle').textContent=`Historical sale review · ${vehicle.Make_Model||vehicle.Registration||id}`;
+  document.getElementById('vatHistoricalEntry').hidden=!!vatHistoricalReview;
+  document.getElementById('vatHistoricalOutcome').hidden=!vatHistoricalReview;
+  document.getElementById('vatHistoricalSave').hidden=!!vatHistoricalReview;
+  document.getElementById('vatHistoricalRevoke').hidden=!vatHistoricalReview;
+  const facts=document.getElementById('vatHistoricalFacts');facts.replaceChildren();
+  if(vatHistoricalReview){
+   for(const [label,value]of [['Verified sale date',vatHistoricalReview.sale_date],['Retained evidence',vatHistoricalReview.evidence],['Reviewed by',vatHistoricalReview.actor],['Reviewed at',vatHistoricalReview.reviewed_at]]){
+    const term=document.createElement('dt');term.textContent=label;const detail=document.createElement('dd');detail.textContent=value;facts.append(term,detail);
+   }
+  }
+  historicalReviewStatus(vatHistoricalReview?.matchesCurrentIdentity===false?'The vehicle identity has changed since this active review. Revoke the review with a reason, then check the correct vehicle records before proceeding.':vatHistoricalReview?'This sale was reviewed as occurring before VAT registration. The review is retained separately from VAT stock-book entries and is excluded from VAT exports. Revoke it with a reason if the evidence or vehicle status needs correction.':'Enter the actual completed sale date and retained evidence reference. This action records a historical review only; it does not complete a VAT sale or change the website status.');
+  vatHistoricalDirty=false;
+  if(!dialog.open)dialog.showModal();
+  document.getElementById(vatHistoricalReview?'vatHistoricalReason':'vatHistoricalSaleDate').focus();
+ }catch(e){alert(e.message);}
+}
+async function saveHistoricalReview(){
+ const dialog=document.getElementById('vatHistoryDialog'),form=document.getElementById('vatHistoricalForm'),buttons=dialog.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);
+ try{
+  const body={saleDate:form.elements.namedItem('saleDate').value,evidence:form.elements.namedItem('evidence').value,confirmed:form.elements.namedItem('confirmed').checked};
+  await vatRequest(`car/${vatHistoricalCar}/historical-review`,body);
+  vatHistoricalDirty=false;historicalReviewStatus('Historical-sale review saved. Refreshing its recorded details…');
+  await loadVatStock();await openHistoricalReview(vatHistoricalCar);
+ }catch(e){historicalReviewErrors(e);}finally{buttons.forEach(b=>b.disabled=false);}
+}
+async function revokeHistoricalReview(){
+ const form=document.getElementById('vatHistoricalForm'),reason=form.elements.namedItem('reason').value;
+ if(!reason.trim()){historicalReviewErrors(Object.assign(new Error('Enter the reason for revoking this review.'),{fields:{reason:'Required'}}));return;}
+ if(!confirm('Revoke this historical-sale review and return this vehicle to accounting review? The original review and this reason remain in the audit history.'))return;
+ const dialog=document.getElementById('vatHistoryDialog'),buttons=dialog.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);
+ try{
+  await vatRequest(`car/${vatHistoricalCar}/historical-revoke`,{reviewId:vatHistoricalReview.review_id,reason});
+  const id=vatHistoricalCar;vatHistoricalDirty=false;vatHistoricalReview=null;dialog.close();await loadVatStock();await openVat(id,{},'Sale');
+ }catch(e){historicalReviewErrors(e);}finally{buttons.forEach(b=>b.disabled=false);}
+}
+function closeHistoricalReview(){
+ if(vatHistoricalDirty&&!confirm('Close without saving your historical-sale review changes?'))return;
+ document.getElementById('vatHistoryDialog').close();vatHistoricalDirty=false;
+}
+window.openHistoricalReview=openHistoricalReview;
+document.getElementById('vatHistoricalReview')?.addEventListener('click',()=>{
+ if(vatDirty&&!confirm('Open historical-sale review without saving these accounting changes?'))return;
+ const id=vatActive.car_id;vatDirty=false;vatDialog.close();openHistoricalReview(id);
+});
+document.getElementById('vatHistoricalForm')?.addEventListener('input',()=>{vatHistoricalDirty=true;});
+document.getElementById('vatHistoricalForm')?.addEventListener('submit',e=>{e.preventDefault();saveHistoricalReview();});
+document.getElementById('vatHistoryDialog')?.addEventListener('cancel',e=>{e.preventDefault();closeHistoricalReview();});
+document.getElementById('vatHistoricalClose')?.addEventListener('click',closeHistoricalReview);
+document.getElementById('vatHistoricalSave')?.addEventListener('click',saveHistoricalReview);
+document.getElementById('vatHistoricalRevoke')?.addEventListener('click',revokeHistoricalReview);
 for(const id of ['vatDateFrom','vatDateTo','vatDateBasis','vatClassFilter'])document.getElementById(id)?.addEventListener('change',renderVatStock);
 document.getElementById('vatClearRange')?.addEventListener('click',()=>{document.getElementById('vatDateFrom').value='';document.getElementById('vatDateTo').value='';renderVatStock();});
 document.getElementById('vatRefresh')?.addEventListener('click',loadVatStock);
@@ -2004,7 +2148,7 @@ function vatPreview(){
  const purchase=parse(d.purchasePrice),sale=parse(d.salePrice);
  if(purchase===null||sale===null){el.textContent='';return;}
  const margin=sale-purchase,vat=Math.round((d.purchaseClass==='margin'?Math.max(0,margin):sale)/6);
- el.textContent=d.purchaseClass==='unconfirmed'?'Resolve VAT treatment before completion.':`Private calculation · Purchase £${(purchase/100).toFixed(2)} · Sale £${(sale/100).toFixed(2)} · Margin £${(margin/100).toFixed(2)} · ${d.purchaseClass==='margin'?'VAT on positive margin':'Normal output VAT'} £${(vat/100).toFixed(2)}. Repairs and preparation are excluded from this margin.${d.vatRecorded?' Zoho amount entered: £'+d.vatRecorded+'; only a 1p explained rounding difference is accepted.':''}`;
+ el.textContent=!['margin','qualifying'].includes(d.purchaseClass)?'Select and verify VAT treatment before completion.':`Private calculation · Purchase £${(purchase/100).toFixed(2)} · Sale £${(sale/100).toFixed(2)} · Margin £${(margin/100).toFixed(2)} · ${d.purchaseClass==='margin'?'VAT on positive margin':'Normal output VAT'} £${(vat/100).toFixed(2)}. Repairs and preparation are excluded from this margin.${d.vatRecorded?' Zoho amount entered: £'+d.vatRecorded+'; only a 1p explained rounding difference is accepted.':''}`;
 }
 
 document.getElementById('vatSections')?.addEventListener('click',e=>{const b=e.target.closest('[data-section]');if(b)vatActivateSection(b.dataset.section,true);});

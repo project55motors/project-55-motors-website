@@ -1,0 +1,219 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {readFile, access} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+
+// Optional real-Chromium coverage. All requests are fulfilled locally; this
+// suite cannot reach Airtable, OpenAI, the production site, or any live record.
+// Install Playwright and a Chromium browser to run it on another machine.
+const require=createRequire(import.meta.url);
+let chromium;
+try { ({chromium}=require('playwright')); } catch {}
+const root=fileURLToPath(new URL('../../',import.meta.url));
+const executable=process.env.CHROMIUM_PATH||'/usr/bin/chromium';
+let hasBrowser=false;
+try { await access(executable);hasBrowser=true; }catch {}
+const enabled=!!chromium&&hasBrowser;
+
+const cars=[
+ {id:'recOld',Make_Model:'Example older vehicle',Registration:'OLD 123',VIN:'VINOLD123',Status:'Available',Price:9999},
+ {id:'recSold',Make_Model:'Example recovered vehicle',Registration:'SOLD 456',VIN:'VINSOLD456',Status:'Sold',Price:8888}
+];
+const purchase={purchaseDate:'2026-09-10',purchaseClass:'margin',supplierType:'private',supplierName:'Test seller',supplierAddress:'1 Example Street',purchaseInvoice:'TEST-P-1',purchaseEvidence:'Test fixture invoice',purchasePrice:'6000.00',purchaseInvoiceChecked:true,eligibilityConfirmed:true};
+
+async function setup(browser,options={}) {
+ const context=await browser.newContext();
+ const page=await context.newPage();
+ const calls=[], errors=[], dialogs=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('dialog',async d=>{
+  dialogs.push({type:d.type(),message:d.message()});
+  if(options.dialog)return options.dialog(d);
+  return d.type()==='confirm'?d.accept():d.dismiss();
+ });
+ await page.route('**/*',async route=>{
+  const req=route.request(),url=new URL(req.url()),p=url.pathname;
+  const fulfill=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
+  if(url.hostname!=='vat-workflow.test')return route.abort();
+  if(p.startsWith('/api/')) {
+   const body=req.postData()?JSON.parse(req.postData()):null;
+   calls.push({path:p,method:req.method(),body});
+   const custom=await options.api?.({path:p,method:req.method(),body,calls});
+   if(custom!==undefined)return fulfill(custom.body,custom.status||200);
+   if(p==='/api/login-check')return fulfill({loggedIn:true});
+   if(p==='/api/all')return fulfill(cars);
+   if(p==='/api/vat/stock')return fulfill({records:[],recovery:[{car_id:'recSold',description:cars[1].Make_Model,registration:cars[1].Registration,vin:cars[1].VIN,reason:'Sold without an entry. Verify invoice sale date.'}]});
+   const m=p.match(/^\/api\/vat\/car\/(recOld|recSold)(?:\/(enrol|complete))?$/);
+   if(m) {
+    const car=cars.find(c=>c.id===m[1]);
+    if(req.method()==='GET')return fulfill({record:null,requiresPurchase:true,legacy:false,vehicle:car});
+    if(m[2]==='enrol')return fulfill({ok:true,record:{car_id:car.id,stock_no:1,revision:1,completed_at:null,data:body.data},recovery:car.Status==='Sold'});
+    if(m[2]==='complete')return fulfill({error:'Complete the highlighted accounting details',errors:{salesInvoice:'Enter the verified sales invoice number'}},422);
+   }
+   return fulfill({error:'Unexpected API request'},500);
+  }
+  if(p==='/admin-dashboard.html'||p==='/admin-dashboard.js') {
+   return route.fulfill({contentType:p.endsWith('.js')?'text/javascript':'text/html',body:await readFile(path.join(root,path.basename(p)),'utf8')});
+  }
+  if(p==='/styles.css') {
+   let css='';try{css=await readFile(path.join(root,'styles.css'),'utf8');}catch{}
+   return route.fulfill({contentType:'text/css',body:css});
+  }
+  return route.fulfill({status:200,body:'',contentType:p.endsWith('.js')?'text/javascript':'text/plain'});
+ });
+ await page.goto('https://vat-workflow.test/admin-dashboard.html');
+ await page.waitForSelector('#stockTable tr[data-id="recOld"]');
+ return {page,calls,errors,dialogs,close:()=>context.close()};
+}
+
+async function blankAccounting(page) {
+ const values=await page.evaluate(()=>Object.fromEntries(['purchaseDate','purchasePrice','purchaseClass','supplierType','supplierName','saleDate','salePrice','salesInvoice','buyerName'].map(k=>[k,document.querySelector(`#vatForm [name="${k}"]`).value])));
+ assert.deepEqual(values,{purchaseDate:'',purchasePrice:'',purchaseClass:'',supplierType:'',supplierName:'',saleDate:'',salePrice:'',salesInvoice:'',buyerName:''});
+}
+
+test('real Chromium: old-stock Sold action opens blank accounting form without updating Cars',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ const {page,calls,errors,close}=await setup(browser);
+ try {
+  await page.locator('tr[data-id="recOld"] button', {hasText:'Mark sold'}).click();
+  await page.waitForSelector('#vatDialog[open]');
+  assert.equal(await page.locator('#vat-section-Sale').isVisible(),true);
+  assert.equal(await page.locator('[name="registration"]').inputValue(),'OLD 123');
+  await blankAccounting(page);
+  assert.equal(calls.some(c=>c.method==='POST'),false);
+  assert.deepEqual(errors,[]);
+ }finally{await close();await browser.close();}
+});
+
+test('real Chromium: Sold dropdown routes to the same form and restores availability',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ const {page,calls,errors,close}=await setup(browser);
+ try {
+  await page.locator('tr[data-id="recOld"] td.col-status select').selectOption('Sold');
+  await page.waitForSelector('#vatDialog[open]');
+  assert.equal(await page.locator('tr[data-id="recOld"] td.col-status select').inputValue(),'Available');
+  await blankAccounting(page);
+  assert.equal(calls.some(c=>c.path.startsWith('/api/update/')),false);
+  assert.deepEqual(errors,[]);
+ }finally{await close();await browser.close();}
+});
+
+test('real Chromium: recovery queue survives report filters; opening preserves Sold and AI controls',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ const {page,calls,errors,close}=await setup(browser);
+ try {
+  assert.equal(await page.locator('tr[data-id="recOld"] button').filter({hasText:/^AI$/}).count(),1);
+  await page.locator('.admin-tab[data-view="stockbook"]').click();
+  await page.waitForSelector('#vatRecoveryRows button');
+  await page.locator('#vatDateFrom').fill('2030-01-01');
+  await page.locator('#vatDateFrom').dispatchEvent('change');
+  assert.equal(await page.locator('#vatRecoveryRows .vat-review-card').count(),1);
+  await page.locator('#vatRecoveryRows button').filter({hasText:/^Record purchase and sale$/}).click();
+  await page.waitForSelector('#vatDialog[open]');
+  await blankAccounting(page);
+  assert.equal(await page.locator('[name="advert_Status"]').inputValue(),'Sold');
+  assert.equal(await page.locator('[name="advert_Status"]').isDisabled(),true);
+  assert.equal(await page.locator('#vatReserve').isVisible(),false);
+  assert.equal(calls.some(c=>c.method==='POST'),false);
+  assert.deepEqual(errors,[]);
+ }finally{await close();await browser.close();}
+});
+
+test('real Chromium: verified historical review stays separate, preserves failed inputs, and revokes back to recovery',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ let review=null;
+ const recovery={car_id:'recSold',description:cars[1].Make_Model,registration:cars[1].Registration,vin:cars[1].VIN,reason:'Verify the retained sale evidence.'};
+ const {page,calls,errors,dialogs,close}=await setup(browser,{api:async({path:p,method,body})=>{
+  if(p==='/api/vat/stock')return {body:{records:[],recovery:review?[]:[recovery],reviewedHistorical:review?[{...recovery,...review}]:[]}};
+  if(p==='/api/vat/car/recSold'&&method==='GET')return {body:{record:null,vehicle:cars[1],requiresPurchase:true,historicalReview:review}};
+  if(p==='/api/vat/car/recSold/historical-review') {
+   if(!body.confirmed)return {status:422,body:{error:'Check the retained records and confirm the sale date.',errors:{confirmed:'Confirmation is required'}}};
+   review={review_id:7,active:true,sale_date:body.saleDate,evidence:body.evidence,actor:'test-staff',reviewed_at:'2026-12-07T12:00:00Z',matchesCurrentIdentity:true};
+   return {body:{ok:true,historicalReview:review}};
+  }
+  if(p==='/api/vat/car/recSold/historical-revoke') {
+   assert.equal(body.reviewId,review.review_id);
+   review=null;return {body:{ok:true}};
+  }
+ }});
+ try {
+  await page.locator('.admin-tab[data-view="stockbook"]').click();
+  await page.locator('#vatRecoveryRows button').filter({hasText:/^Review sale before VAT registration$/}).click();
+  await page.waitForSelector('#vatHistoryDialog[open]');
+  assert.equal(await page.locator('#vatHistoricalSaleDate').inputValue(),'');
+  assert.equal(await page.locator('#vatHistoricalEvidence').inputValue(),'');
+  assert.equal(await page.locator('#vatHistoricalConfirmed').isChecked(),false);
+  assert.equal(await page.locator('#vatHistoricalSaleDate').getAttribute('max'),'2026-10-31');
+  assert.equal(await page.locator('#vatHistoricalForm [name="purchaseDate"],#vatHistoricalForm [name="purchasePrice"],#vatHistoricalForm [name="salePrice"]').count(),0);
+  assert.equal(calls.some(c=>c.method==='POST'),false);
+
+  await page.locator('#vatHistoricalSaleDate').fill('2026-10-22');
+  await page.locator('#vatHistoricalEvidence').fill('Retained test invoice HIST-22');
+  await page.locator('#vatHistoricalSave').click();
+  await page.waitForSelector('#vatHistoricalConfirmed[aria-invalid="true"]');
+  assert.equal(await page.locator('#vatHistoricalSaleDate').inputValue(),'2026-10-22');
+  assert.equal(await page.locator('#vatHistoricalEvidence').inputValue(),'Retained test invoice HIST-22');
+  await page.locator('#vatHistoricalConfirmed').check();
+  await page.locator('#vatHistoricalSave').click();
+  await page.waitForSelector('#vatHistoricalOutcome:not([hidden])');
+  assert.match(await page.locator('#vatHistoricalFacts').textContent(),/2026-10-22/);
+  assert.match(await page.locator('#vatHistoricalFacts').textContent(),/HIST-22/);
+  await page.locator('#vatHistoricalClose').click();
+  await page.locator('#vatDateFrom').fill('2030-01-01');
+  await page.locator('#vatDateFrom').dispatchEvent('change');
+  await page.locator('#vatClassFilter').selectOption('margin');
+  assert.equal(await page.locator('#vatReviewedHistoricalRows .vat-review-card').count(),1);
+  assert.equal(await page.locator('#vatRecoveryRows .vat-review-card').count(),0);
+  assert.equal(await page.locator('#vatStockRows .vat-ledger-row').count(),0);
+  await page.locator('#vatReviewedHistoricalRows button').click();
+  await page.waitForSelector('#vatHistoryDialog[open]');
+  await page.locator('#vatHistoricalRevoke').click();
+  await page.waitForSelector('#vatHistoricalReason[aria-invalid="true"]');
+  assert.equal(calls.filter(c=>c.path.endsWith('/historical-revoke')).length,0);
+  await page.locator('#vatHistoricalReason').fill('Test evidence corrected; review needed.');
+  await page.locator('#vatHistoricalRevoke').click();
+  await page.waitForSelector('#vatDialog[open]');
+  assert.equal(await page.locator('#vatRecoveryRows .vat-review-card').count(),1);
+  assert.equal(await page.locator('#vatReviewedHistoricalRows .vat-review-card').count(),0);
+  assert.equal(await page.locator('[name="advert_Status"]').inputValue(),'Sold');
+  await blankAccounting(page);
+  assert.equal(calls.filter(c=>c.path.endsWith('/historical-review')).length,2);
+  assert.equal(calls.filter(c=>c.path.endsWith('/historical-revoke')).length,1);
+  assert.equal(calls.filter(c=>c.method==='POST'&&!c.path.endsWith('/historical-review')&&!c.path.endsWith('/historical-revoke')).length,0);
+  assert.equal(dialogs.filter(d=>d.type==='confirm'&&d.message.includes('Revoke this historical-sale review')).length,1);
+  assert.deepEqual(errors,[]);
+ }finally{await close();await browser.close();}
+});
+
+test('real Chromium: enrollment then rejected sale preserves typed fields and supports retry without reenrollment',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ const {page,calls,errors,close}=await setup(browser);
+ try {
+  await page.locator('tr[data-id="recSold"] button').filter({hasText:/^Accounts$/}).click();
+  await page.waitForSelector('#vatDialog[open]');
+  await page.evaluate(data=>{
+   for(const [key,value]of Object.entries({...data,buyerName:'Test buyer',buyerAddress:'2 Example Street',saleDate:'2026-12-05',salePrice:'7000.00',saleEvidence:'Retained test sale invoice',saleConfirmed:true})) {
+    const e=document.querySelector(`#vatForm [name="${key}"]`);
+    if(typeof value==='boolean')e.checked=value;else e.value=value;
+    e.dispatchEvent(new Event('input',{bubbles:true}));
+   }
+  },purchase);
+  await page.locator('#vatComplete').click();
+  await page.waitForSelector('[name="salesInvoice"][aria-invalid="true"]');
+  assert.equal(await page.locator('[name="buyerName"]').inputValue(),'Test buyer');
+  assert.equal(await page.locator('#vatForm [name="saleDate"]').inputValue(),'2026-12-05');
+  assert.equal(await page.locator('[name="salePrice"]').inputValue(),'7000.00');
+  assert.equal(await page.locator('[name="advert_Status"]').inputValue(),'Sold');
+  assert.equal(await page.locator('[name="registration"]').evaluate(e=>e.readOnly),true);
+  await page.locator('[name="salesInvoice"]').fill('TEST-S-1');
+  await page.locator('#vatComplete').click();
+  await page.waitForFunction(()=>document.querySelector('#vatComplete').disabled===false);
+  assert.equal(calls.filter(c=>c.path.endsWith('/enrol')).length,1);
+  assert.equal(calls.filter(c=>c.path.endsWith('/complete')).length,2);
+  assert.equal(calls.find(c=>c.path.endsWith('/enrol')).body.vehicle.Status,'Sold');
+  assert.equal(calls.some(c=>c.path.startsWith('/api/update/')||c.path==='/api/create'),false);
+  assert.deepEqual(errors,[]);
+ }finally{await close();await browser.close();}
+});

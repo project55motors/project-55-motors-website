@@ -412,13 +412,8 @@ export default {
     };
 
     if (path === "/api/all") {
-      const r = await fetch(base, { headers });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) {
-        const msg = j?.error?.message || j?.error || `Airtable read failed (${r.status})`;
-        return json({ error: msg, detail: j }, r.status);
-      }
-      return json((j.records || []).map(r => ({ id: r.id, ...r.fields })));
+      try { return json((await vatListCars(base,headers)).map(r => ({id:r.id,...r.fields}))); }
+      catch { return json({error:'Unable to load the complete vehicle list. Retry before making changes.'},503); }
     }
 
     /* ---------- CREATE VEHICLE ---------- */
@@ -1434,27 +1429,36 @@ Rules:
 
       const accounting = await vatManaged(env,id,base,headers);
       if(accounting.blocked) return json({error:accounting.error},503);
-      if(accounting.managed) {
-        const allowed=new Set(['Make_Model','Registration','VIN','Price','Mileage','MOT_Date','Engine_size','Fuel_type','Transmission','Status','ETA_in_stock','Short_Description','Full_Description','V5C_number','HPI_report_number','Sort_Index','Video_URL','Photos']);
-        if(Object.keys(fields).some(key=>!allowed.has(key)))return json({error:'Use the private vehicle record for accounting details; only approved advert fields can be written to Cars.'},422);
-        if(!accounting.row) return json({error:'This new vehicle has no private purchase record. Restore its ledger link before updating.'},409);
+      const allowed=new Set(['Make_Model','Registration','VIN','Price','Mileage','MOT_Date','Engine_size','Fuel_type','Transmission','Status','ETA_in_stock','Short_Description','Full_Description','V5C_number','HPI_report_number','Sort_Index','Video_URL','Photos']);
+      if(Object.keys(fields).some(key=>!allowed.has(key)))return json({error:'Use the private vehicle record for accounting details; only approved advert fields can be written to Cars.'},422);
+      // Every sale now requires the same accounting completion, regardless of when
+      // the Cars record was created or when the stock-book upgrade was activated.
+      if(fields.Status==='Sold' && !accounting.row?.completed_at) return json({error:'Use Accounts → Check records & mark sold. Required purchase and sale details must be recorded first.'},409);
+      if(accounting.row) {
         const identity = {Make_Model:'description',Registration:'registration',VIN:'vin'};
         for(const [field,key] of Object.entries(identity)) {
           if(Object.prototype.hasOwnProperty.call(fields,field) && String(fields[field]||'').trim() !== String(accounting.row.data[key]||'').trim()) return json({error:'Edit this vehicle identity in Accounts so its private stock-book record stays consistent.'},409);
         }
         if(Object.prototype.hasOwnProperty.call(fields,'Status')) {
           const status = String(fields.Status || '');
-          if(status==='Sold' && !accounting.row.completed_at) return json({error:'Use Accounts → Check records & mark sold. Required stock-book details must be recorded first.'},409);
           if(accounting.row.completed_at && status!=='Sold') return json({error:'This sale has an issued accounting record and cannot be reopened through a status change.'},409);
           if(status==='Reserved' && !(vatMoney(accounting.row.data.depositAmount)>0 && accounting.row.data.depositDate && accounting.row.data.depositReference)) return json({error:'Save the deposit date, amount and reference in Accounts before reserving.'},409);
         }
       }
 
-      const r = await fetch(`${base}/${id}`, {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify({ fields })
-      });
+      // Invalidate the old review before a reopen. The generation guard also
+      // prevents a concurrent review of a stale Sold snapshot from committing.
+      let reopenGeneration=null;
+      if(Object.hasOwn(fields,'Status') && fields.Status!=='Sold') {
+        try {reopenGeneration=await vatBeginReopen(env.VAT_DB,id,env.ADMIN_USER||'staff');}
+        catch(e) {return json({error:e.message||'Unable to invalidate the historical review. No status change was made.'},503);}
+        if(reopenGeneration===null)return json({error:'Another status change is in progress. Reload before continuing.'},409);
+      }
+      let r;
+      try {
+        r=await fetch(`${base}/${id}`,{method:'PATCH',headers,body:JSON.stringify({fields})});
+      }catch {return json({error:'Vehicle update failed. Reload before retrying.'},503);}
+      finally {if(reopenGeneration!==null)await vatEndReopen(env.VAT_DB,id,reopenGeneration);}
 
       if (!r.ok) {
         const e = await r.json().catch(() => null);
@@ -1475,7 +1479,7 @@ Rules:
 
             if (status === "Sold") {
               const existing = await kv.get(soldKey).catch(() => null);
-              if (!existing) await kv.put(soldKey, String(Date.now()));
+              if (!existing && vatDate(accounting.row?.data.saleDate)) await kv.put(soldKey, String(Date.parse(`${accounting.row.data.saleDate}T00:00:00Z`)));
             } else {
               // If a sale was set by mistake, removing SOLD clears the timestamp.
               await kv.delete(soldKey);
@@ -1540,7 +1544,7 @@ function vatDate(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !Number.isNa
  * @property {boolean} saleConfirmed
  * @property {Record<string, string | number | null>} [advert]
  */
-function vatValidate(input, sale = false, today = new Date().toISOString().slice(0,10)) {
+function vatValidate(input, sale = false, today = new Date().toLocaleDateString('en-CA',{timeZone:'Europe/London'})) {
   /** @type {P55VatData} */
   const d = {
     purchaseDate: vatText(input.purchaseDate),
@@ -1574,8 +1578,8 @@ function vatValidate(input, sale = false, today = new Date().toISOString().slice
   };
   d.vin=d.vin.toUpperCase().replace(/\s+/g,'');d.registration=d.registration.toUpperCase().replace(/\s+/g,' ');
   const errors = {};
-  const required = ['purchaseDate','supplierName','purchaseInvoice','purchaseEvidence','supplierType','purchaseClass','purchasePrice','description'];
-  if (sale) required.push('buyerName','saleDate','salePrice','salesInvoice','saleEvidence');
+  const required = ['purchaseDate','supplierName','supplierAddress','purchaseInvoice','purchaseEvidence','supplierType','purchaseClass','purchasePrice','description'];
+  if (sale) required.push('buyerName','buyerAddress','saleDate','salePrice','salesInvoice','saleEvidence');
   for (const k of required) if (!d[k]) errors[k] = 'Required';
   for (const [k,v] of Object.entries(d)) if (typeof v === 'string' && v.length > 4000) errors[k] = 'Maximum 4,000 characters';
   if (!d.registration && !d.unregistered) errors.registration = 'Record the registration, or confirm the vehicle is unregistered';
@@ -1623,23 +1627,89 @@ function vatCalculation(d) {
 function vatRow(row) { return row ? {...row, data:JSON.parse(row.data), snapshot:row.snapshot ? JSON.parse(row.snapshot) : null} : null; }
 async function vatGet(db,id) { return vatRow(await db.prepare('SELECT * FROM vat_stock WHERE car_id = ?').bind(id).first()); }
 function vatJson(d,status=200) { return new Response(JSON.stringify(d),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}}); }
+// Read the entire source list. A partial page must never look like a complete
+// recovery audit, and createdTime is never treated as a purchase or sale date.
+async function vatListCars(base,headers) {
+  const records=[], seen=new Set(); let offset='';
+  do {
+    const url=new URL(base);
+    url.searchParams.set('pageSize','100');
+    if(offset)url.searchParams.set('offset',offset);
+    const r=await fetch(url.toString(),{headers});
+    if(!r.ok)throw new Error('Vehicle list unavailable');
+    const page=await r.json();
+    if(!Array.isArray(page.records))throw new Error('Invalid vehicle list');
+    records.push(...page.records);
+    offset=page.offset||'';
+    if(offset && seen.has(offset))throw new Error('Repeated vehicle page');
+    if(offset)seen.add(offset);
+  }while(offset);
+  return records;
+}
+async function vatCar(id,base,headers) {
+  const r=await fetch(`${base}/${encodeURIComponent(id)}`,{headers});
+  if(!r.ok)throw new Error('Vehicle unavailable');
+  const car=await r.json();
+  if(!car.fields || typeof car.fields!=='object')throw new Error('Invalid vehicle');
+  return car;
+}
+const VAT_REGISTRATION_DATE='2026-11-01';
+async function vatHistoricalSchema(db) {
+  try {
+    await db.prepare('SELECT review_id FROM vat_historical_sales LIMIT 1').first();
+    await db.prepare('SELECT generation FROM vat_historical_guards LIMIT 1').first();
+  }catch {throw new Error('Apply migrations/0001_vat_historical_sales.sql to the private VAT_DB before using this release.');}
+}
+function vatIdentity(fields) {
+  return {description:String(fields.Make_Model||''),registration:String(fields.Registration||''),vin:String(fields.VIN||'')};
+}
+function vatIdentityKey(fields) {
+  const d=vatIdentity(fields);
+  return JSON.stringify([d.description.trim().replace(/\s+/g,' ').toUpperCase(),d.registration.replace(/\s+/g,'').toUpperCase(),d.vin.replace(/\s+/g,'').toUpperCase()]);
+}
+async function vatHistoricalGet(db,id) {return await db.prepare('SELECT * FROM vat_historical_sales WHERE car_id=?').bind(id).first();}
+function vatHistoricalView(review,fields) {
+  return review?{...review,active:!review.revoked_at,matchesCurrentIdentity:review.identity_key===vatIdentityKey(fields)}:null;
+}
+async function vatBeginReopen(db,id,actor) {
+  await vatHistoricalSchema(db);
+  const guard=await db.prepare('SELECT generation,reopening FROM vat_historical_guards WHERE car_id=?').bind(id).first();
+  if(guard?.reopening)return null;
+  const generation=guard?.generation||0, next=generation+1, now=new Date().toISOString();
+  const result=await db.batch([
+    db.prepare('INSERT OR IGNORE INTO vat_historical_guards(car_id) VALUES(?)').bind(id),
+    db.prepare('UPDATE vat_historical_guards SET generation=generation+1,reopening=1 WHERE car_id=? AND generation=? AND reopening=0 AND NOT EXISTS (SELECT 1 FROM vat_stock WHERE car_id=? AND completed_at IS NOT NULL)').bind(id,generation,id),
+    db.prepare('UPDATE vat_historical_sales SET revoked_at=?,revoked_by=?,revocation_reason=?,revision=revision+1 WHERE car_id=? AND revoked_at IS NULL AND changes()=1').bind(now,actor,'Vehicle reopen requested through an admin status change',id),
+    db.prepare("INSERT INTO vat_audit(car_id,event,actor,payload) SELECT car_id,'historical_review_invalidated',?,json_object('reviewId',review_id,'revision',revision,'reason',revocation_reason) FROM vat_historical_sales WHERE car_id=? AND revoked_at=? AND changes()=1").bind(actor,id,now)
+  ]);
+  return result[1].meta.changes===1?next:null;
+}
+async function vatEndReopen(db,id,generation) {
+  await db.prepare('UPDATE vat_historical_guards SET reopening=0 WHERE car_id=? AND generation=?').bind(id,generation).run();
+}
 async function vatManaged(env,id,base,headers) {
   if (!env.VAT_DB) return {blocked:true,error:'Private stock book is not configured. Bind VAT_DB before using this release.'};
-  const row=await vatGet(env.VAT_DB,id);
-  if (row) return {row,managed:true};
-  const r=await fetch(`${base}/${encodeURIComponent(id)}`,{headers});
-  if (!r.ok) return {blocked:true,error:'Unable to check whether this vehicle is historical'};
-  const car=await r.json();
-  const boundary=await env.VAT_DB.prepare("SELECT value FROM vat_config WHERE key='activated_at'").first();
-  if (!boundary || !car.createdTime) return {blocked:true,error:'Stock-book activation boundary is unavailable'};
-  return {managed:Date.parse(car.createdTime)>=Date.parse(boundary.value),car};
+  try {
+    await vatHistoricalSchema(env.VAT_DB);
+    const row=await vatGet(env.VAT_DB,id);
+    return {row,managed:true,...(!row?{car:await vatCar(id,base,headers)}:{})};
+  }catch(e) {return {blocked:true,error:e.message?.startsWith('Apply migrations/')?e.message:'Unable to verify the private stock-book record. No status change has been made.'};}
 }
 async function vatSync(env,row,base,headers,kv) {
-  const r=await fetch(`${base}/${encodeURIComponent(row.car_id)}`,{method:'PATCH',headers,body:JSON.stringify({fields:{...(row.data.advert||{}),Status:'Sold'}})});
+  // Revalidate the whitelist before sending any stored data to public Cars.
+  const publicAdvert={...(row.data.advert||{})};
+  delete publicAdvert.Status;
+  const advert=vatAdvertValidate(publicAdvert,row.data);
+  if(Object.keys(advert.errors).length)throw new Error('Invalid stored advert');
+  const r=await fetch(`${base}/${encodeURIComponent(row.car_id)}`,{method:'PATCH',headers,body:JSON.stringify({fields:{...advert.fields,Status:'Sold'}})});
   if (!r.ok) return false;
-  // Reuse the original completion time on every retry; do not extend sold visibility.
   if (kv) {
-    await kv.put(`soldAt:${row.car_id}`,String(Date.parse(row.completed_at)));
+    const soldKey=`soldAt:${row.car_id}`;
+    const existing=await kv.get(soldKey);
+    // Preserve an existing visibility timestamp. If it is missing, derive only
+    // visibility metadata from the explicitly verified sale date; recovery time
+    // must not restart the sold-advert retention window. This is not sale evidence.
+    if(!existing)await kv.put(soldKey,String(Date.parse(`${row.data.saleDate}T00:00:00Z`)));
     await kv.put('stock:version',String(Date.now()));
   }
   await env.VAT_DB.prepare('UPDATE vat_stock SET synced=1, advert_pending=0 WHERE car_id=? AND completed_at IS NOT NULL').bind(row.car_id).run();
@@ -1650,23 +1720,118 @@ async function vatApi(req,env,base,headers,actor,kv) {
   if (!db) return vatJson({error:'Bind a private D1 database as VAT_DB and run schema.sql before using the stock book.'},503);
   if (req.method !== 'GET' && req.headers.get('Origin') && req.headers.get('Origin') !== url.origin) return vatJson({error:'Cross-origin accounting requests are not allowed'},403);
   try {
+    await vatHistoricalSchema(db);
     if (path==='/api/vat/stock' && req.method==='GET') {
       const all=await db.prepare('SELECT * FROM vat_stock WHERE car_id NOT LIKE \'pending:%\' ORDER BY stock_no DESC').all();
-      return vatJson({records:(all.results||[]).map(vatRow)});
+      const records=(all.results||[]).map(vatRow), byId=new Map(records.map(r=>[r.car_id,r]));
+      const cars=await vatListCars(base,headers);
+      const historical=(await db.prepare('SELECT * FROM vat_historical_sales WHERE revoked_at IS NULL').all()).results||[];
+      const historicalById=new Map(historical.map(r=>[r.car_id,r])), reviewedHistorical=[], recovery=[];
+      for(const car of cars) {
+        if(String(car.fields?.Status||'').toLowerCase()!=='sold' || byId.get(car.id)?.completed_at)continue;
+        const review=vatHistoricalView(historicalById.get(car.id),car.fields);
+        const identity={car_id:car.id,...vatIdentity(car.fields)};
+        if(review?.active && review.matchesCurrentIdentity)reviewedHistorical.push({...identity,...review});
+        else recovery.push({...identity,reason:review?.active?'The previous historical review no longer matches this vehicle identity. Revoke and verify it again.':byId.has(car.id)?'Sold with an incomplete stock-book record. Verify sale date and invoices.':'Sold without a stock-book entry. Verify whether the sale was on or after 1 November 2026; no sale date is inferred.'});
+      }
+      // Keep any draft in D1 for audit/revocation, but do not include a verified
+      // pre-registration disposal in VAT stock-book rows or their exports.
+      const reviewedIds=new Set(reviewedHistorical.map(r=>r.car_id));
+      return vatJson({records:records.filter(r=>!reviewedIds.has(r.car_id)),recovery,reviewedHistorical});
     }
-    const m=path.match(/^\/api\/vat\/car\/([A-Za-z0-9]+)(?:\/(complete|sync))?$/);
+    const m=path.match(/^\/api\/vat\/car\/([A-Za-z0-9]+)(?:\/(complete|sync|enrol|historical-review|historical-revoke))?$/);
     if (!m) return vatJson({error:'Not found'},404);
     const id=m[1], action=m[2]; let row=await vatGet(db,id);
+    const historical=await vatHistoricalGet(db,id);
     if (req.method==='GET' && !action) {
-      const check=await vatManaged(env,id,base,headers);
-      if(check.blocked)return vatJson({error:check.error},503);
-      let vehicle=check.car?.fields;
-      if(!vehicle) {const r=await fetch(`${base}/${encodeURIComponent(id)}`,{headers});if(!r.ok)return vatJson({error:'Unable to load current vehicle details'},503);vehicle=(await r.json()).fields;}
-      return vatJson({record:row,legacy:!check.managed,vehicle});
+      const car=await vatCar(id,base,headers);
+      return vatJson({record:row,legacy:false,requiresPurchase:!row,vehicle:car.fields,historicalReview:vatHistoricalView(historical,car.fields)});
     }
     if(req.method!=='POST')return vatJson({error:'Method not allowed'},405);
     const body=await req.json();
-    if(!row)return vatJson({error:'No managed purchase record. Historical vehicles remain outside this workflow.'},409);
+    if(!body || typeof body!=='object' || Array.isArray(body))return vatJson({error:'A request object is required'},422);
+    if(['historical-review','historical-revoke'].includes(action)) {
+      if(req.headers.get('Origin')!==url.origin)return vatJson({error:'A same-origin request is required for historical-sale review'},403);
+      if(action==='historical-revoke') {
+        const reason=vatText(body.reason), reviewId=vatText(body.reviewId);
+        if(!reason || reason.length>4000 || !reviewId)return vatJson({error:'Select the review and record the actual reason for revocation',errors:{reason:'A reason of up to 4,000 characters is required'}},422);
+        if(!historical || historical.review_id!==reviewId)return vatJson({error:'This historical review changed. Reopen it before revoking.'},409);
+        if(historical.revoked_at) {
+          if(historical.revocation_reason===reason)return vatJson({ok:true,alreadyRevoked:true,historicalReview:{...historical,active:false}});
+          return vatJson({error:'This historical review is already revoked. Reopen it before continuing.'},409);
+        }
+        const now=new Date().toISOString();
+        const result=await db.batch([
+          db.prepare('UPDATE vat_historical_sales SET revoked_at=?,revoked_by=?,revocation_reason=?,revision=revision+1 WHERE car_id=? AND review_id=? AND revision=? AND revoked_at IS NULL').bind(now,actor,reason,id,reviewId,historical.revision),
+          db.prepare('INSERT INTO vat_audit(car_id,event,actor,payload) SELECT ?,?,?,? WHERE changes()=1').bind(id,'historical_review_revoked',actor,JSON.stringify({reviewId,reason,previousRevision:historical.revision}))
+        ]);
+        if(result[0].meta.changes!==1)return vatJson({error:'This historical review changed while revoking. Reopen it.'},409);
+        return vatJson({ok:true,historicalReview:{...await vatHistoricalGet(db,id),active:false}});
+      }
+      // Capture the generation before reading Cars; the INSERT guard below rejects
+      // this read if a status reopen starts before its transaction can commit.
+      const guard=await db.prepare('SELECT generation,reopening FROM vat_historical_guards WHERE car_id=?').bind(id).first();
+      if(guard?.reopening)return vatJson({error:'A vehicle status change is in progress. Reopen this review afterward.'},409);
+      const generation=guard?.generation||0, car=await vatCar(id,base,headers);
+      const saleDate=vatText(body.saleDate), evidence=vatText(body.evidence), today=new Date().toLocaleDateString('en-CA',{timeZone:'Europe/London'}), errors={};
+      if(!vatDate(saleDate) || saleDate>=VAT_REGISTRATION_DATE || saleDate>today)errors.saleDate='Enter the actual completed sale date before 1 November 2026';
+      if(!evidence || evidence.length>4000)errors.evidence='Record a retained invoice or sale-evidence reference, up to 4,000 characters';
+      if(body.confirmed!==true)errors.confirmed='Confirm that the actual sale date and evidence have been checked';
+      if(Object.keys(errors).length)return vatJson({error:'Complete the historical-sale evidence check',errors},422);
+      if(String(car.fields.Status||'').toLowerCase()!=='sold')return vatJson({error:'Only an already-Sold vehicle can be reviewed as a historical disposal.'},409);
+      if(row?.completed_at)return vatJson({error:'This sale has an issued stock-book record. A historical review cannot exclude it.'},409);
+      const identityKey=vatIdentityKey(car.fields);
+      if(historical && !historical.revoked_at) {
+        if(historical.sale_date===saleDate && historical.evidence===evidence && historical.identity_key===identityKey)return vatJson({ok:true,alreadyReviewed:true,historicalReview:vatHistoricalView(historical,car.fields)});
+        return vatJson({error:'An active historical review already exists. Revoke it explicitly before changing the evidence or date.'},409);
+      }
+      const reviewId=crypto.randomUUID(), revision=(historical?.revision||0)+1, now=new Date().toISOString();
+      const review={car_id:id,review_id:reviewId,revision,sale_date:saleDate,evidence,confirmed:1,identity_json:JSON.stringify(vatIdentity(car.fields)),identity_key:identityKey,actor,reviewed_at:now,revoked_at:null,revoked_by:null,revocation_reason:null};
+      const result=await db.batch([
+        db.prepare("INSERT INTO vat_historical_sales(car_id,review_id,revision,sale_date,evidence,confirmed,identity_json,identity_key,actor,reviewed_at) SELECT ?,?,?,?,?,1,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM vat_stock WHERE car_id=? AND completed_at IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM vat_historical_guards WHERE car_id=? AND (generation<>? OR reopening=1)) ON CONFLICT(car_id) DO UPDATE SET review_id=excluded.review_id,revision=excluded.revision,sale_date=excluded.sale_date,evidence=excluded.evidence,confirmed=1,identity_json=excluded.identity_json,identity_key=excluded.identity_key,actor=excluded.actor,reviewed_at=excluded.reviewed_at,revoked_at=NULL,revoked_by=NULL,revocation_reason=NULL WHERE vat_historical_sales.revoked_at IS NOT NULL AND vat_historical_sales.review_id=? AND vat_historical_sales.revision=?").bind(id,reviewId,revision,saleDate,evidence,review.identity_json,identityKey,actor,now,id,id,generation,historical?.review_id||'',historical?.revision||0),
+        db.prepare('INSERT INTO vat_audit(car_id,event,actor,payload) SELECT ?,?,?,? WHERE changes()=1').bind(id,'historical_sale_reviewed',actor,JSON.stringify(review))
+      ]);
+      if(result[0].meta.changes!==1) {
+        const current=await vatHistoricalGet(db,id), issued=await vatGet(db,id);
+        if(!issued?.completed_at && current && !current.revoked_at && current.sale_date===saleDate && current.evidence===evidence && current.identity_key===identityKey)return vatJson({ok:true,alreadyReviewed:true,historicalReview:vatHistoricalView(current,car.fields)});
+        return vatJson({error:'The vehicle or accounting record changed while reviewing. Reopen it before continuing.'},409);
+      }
+      return vatJson({ok:true,historicalReview:vatHistoricalView(await vatHistoricalGet(db,id),car.fields)});
+    }
+    if(historical && !historical.revoked_at)return vatJson({error:'This vehicle has an active historical-sale review. Revoke it explicitly before enrolling or completing another sale.'},409);
+    if(action==='enrol') {
+      if(row)return vatJson({ok:true,alreadyEnrolled:true,record:row});
+      const car=await vatCar(id,base,headers), check=vatValidate(body.data||{});
+      if(!check.data.vin)check.errors.vin='Enter the actual VIN from the vehicle and purchase documents';
+      if(Object.keys(check.errors).length)return vatJson({error:'Complete the purchase details before enrolling this vehicle',errors:check.errors},422);
+      const data=check.data, canonical=v=>String(v||'').toUpperCase().replace(/\s+/g,'');
+      for(const [field,key] of [['Make_Model','description'],['Registration','registration'],['VIN','vin']]) {
+        if(car.fields[field] && canonical(car.fields[field])!==canonical(data[key]))return vatJson({error:'The vehicle identity differs from the current Cars record. Verify the identity before enrolling.',errors:{[key]:'Must match the current vehicle record'}},409);
+      }
+      const recovery=String(car.fields.Status||'').toLowerCase()==='sold';
+      const rawAdvert={...(body.vehicle||{})};
+      if(recovery)delete rawAdvert.Status;
+      const advert=vatAdvertValidate(rawAdvert,data);
+      if(Object.keys(advert.errors).length)return vatJson({error:'Check the vehicle/advert details',errors:advert.errors},422);
+      if(advert.fields.Status==='Reserved' && !(vatMoney(data.depositAmount)>0 && data.depositDate && data.depositReference))return vatJson({error:'Record the deposit before reserving',errors:{depositAmount:'Enter the deposit, date and reference'}},422);
+      data.advert=advert.fields;
+      // The VIN guard also covers pending:<request> claims from a new-car create
+      // that succeeded in Airtable but failed to link. Repair that link; do not
+      // silently issue a second purchase stock number for the same acquisition.
+      const payload=JSON.stringify(data), vin=data.vin;
+      const result=await db.batch([
+        db.prepare("INSERT OR IGNORE INTO vat_stock(car_id,data,request_key) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM vat_stock WHERE completed_at IS NULL AND upper(replace(json_extract(data,'$.vin'),' ',''))=?) AND NOT EXISTS (SELECT 1 FROM vat_historical_sales WHERE car_id=? AND revoked_at IS NULL)").bind(id,payload,`enrol:${id}`,vin,id),
+        db.prepare('INSERT INTO vat_audit(car_id,event,actor,payload) SELECT ?,?,?,? WHERE changes()=1').bind(id,recovery?'sold_recovery_enrolled':'purchase_enrolled',actor,payload)
+      ]);
+      row=await vatGet(db,id);
+      if(result[0].meta.changes!==1) {
+        if(row)return vatJson({ok:true,alreadyEnrolled:true,record:row});
+        if((await vatHistoricalGet(db,id))?.revoked_at===null)return vatJson({error:'An active historical-sale review was recorded. Revoke it before enrolling.'},409);
+        return vatJson({error:'Another open or pending purchase uses this VIN. Restore its Cars ledger link or review that record before enrolling; no duplicate purchase was created.'},409);
+      }
+      return vatJson({ok:true,record:row,recovery,vehicleSynced:false});
+    }
+    if(!row)return vatJson({error:'Record the applicable purchase details first using Accounts. Existing stock is included in this workflow.'},409);
     if(action==='sync') {
       if(!row.completed_at)return vatJson({error:'Sale is not complete'},409);
       const synced=await vatSync(env,row,base,headers,kv);return vatJson({ok:true,synced,record:await vatGet(db,id)});
@@ -1682,7 +1847,14 @@ async function vatApi(req,env,base,headers,actor,kv) {
     for(const key of ['description','registration','vin']) {
       if(data[key]!==String(row.data[key]||'')) return vatJson({error:'Vehicle identity is fixed to its purchase record in this version. Registration changes need a documented amendment before completion.'},409);
     }
-    const advert = body.vehicle ? vatAdvertValidate(body.vehicle,data) : {fields:row.data.advert||{},errors:{}};
+    const workflowGuard=await db.prepare('SELECT generation,reopening FROM vat_historical_guards WHERE car_id=?').bind(id).first();
+    if(workflowGuard?.reopening)return vatJson({error:'A vehicle status change is in progress. Reopen the accounting record afterward.'},409);
+    const workflowGeneration=workflowGuard?.generation||0;
+    const car=await vatCar(id,base,headers);
+    const recoveringSold=String(car.fields.Status||'').toLowerCase()==='sold';
+    const rawAdvert={...(body.vehicle||row.data.advert||{})};
+    if(recoveringSold)delete rawAdvert.Status;
+    const advert=vatAdvertValidate(rawAdvert,data);
     if(Object.keys(advert.errors).length)return vatJson({error:'Check the vehicle/advert details',errors:advert.errors},422);
     data.advert=advert.fields;
     if(advert.fields.Status==='Reserved' && !(vatMoney(data.depositAmount)>0 && data.depositDate && data.depositReference)) return vatJson({error:'Record the deposit before reserving',errors:{depositAmount:'Enter the deposit, date and reference'}},422);
@@ -1690,14 +1862,14 @@ async function vatApi(req,env,base,headers,actor,kv) {
     let snapshot=null;
     if(action==='complete')snapshot={stockNo:row.stock_no,salesInvoice:data.salesInvoice,data,calculation:vatCalculation(data),recordedAt:now,actor};
     const result=await db.batch([
-      db.prepare('UPDATE vat_stock SET data=?, revision=revision+1, completed_at=?, snapshot=?, advert_pending=? WHERE car_id=? AND revision=? AND completed_at IS NULL').bind(JSON.stringify(data),snapshot?now:null,snapshot?JSON.stringify(snapshot):null,body.vehicle?1:0,id,body.revision),
+      db.prepare('UPDATE vat_stock SET data=?, revision=revision+1, completed_at=?, snapshot=?, advert_pending=? WHERE car_id=? AND revision=? AND completed_at IS NULL AND NOT EXISTS (SELECT 1 FROM vat_historical_sales WHERE car_id=? AND revoked_at IS NULL) AND NOT EXISTS (SELECT 1 FROM vat_historical_guards WHERE car_id=? AND (generation<>? OR reopening=1))').bind(JSON.stringify(data),snapshot?now:null,snapshot?JSON.stringify(snapshot):null,body.vehicle&&!recoveringSold?1:0,id,body.revision,id,id,workflowGeneration),
       db.prepare('INSERT INTO vat_audit(car_id,event,actor,payload) SELECT ?,?,?,? WHERE changes()=1').bind(id,snapshot?'sale_completed':'purchase_updated',actor,JSON.stringify({data,snapshot,revision:body.revision+1})),
     ]);
     if(result[0].meta.changes!==1)return vatJson({error:'Record changed while saving; reopen before continuing'},409);
     row=await vatGet(db,id);
-    let synced=false,vehicleSynced=true;
+    let synced=false,vehicleSynced=!recoveringSold;
     if(snapshot) { try {synced=await vatSync(env,row,base,headers,kv);}catch{} }
-    else if(body.vehicle) {
+    else if(body.vehicle && !recoveringSold) {
       try {
         const r=await fetch(`${base}/${encodeURIComponent(id)}`,{method:'PATCH',headers,body:JSON.stringify({fields:advert.fields})});
         vehicleSynced=r.ok;
@@ -1706,7 +1878,7 @@ async function vatApi(req,env,base,headers,actor,kv) {
       }catch{vehicleSynced=false;}
     }
     return vatJson({ok:true,record:await vatGet(db,id),synced,vehicleSynced});
-  }catch(e){ console.error('Private stock-book operation failed',e?.name);return vatJson({error:'Stock-book operation failed. No success is assumed; reload the record before retrying.'},503); }
+  }catch(e){ console.error('Private stock-book operation failed',e?.name);return vatJson({error:e.message?.startsWith('Apply migrations/')?e.message:'Stock-book operation failed. No success is assumed; reload the record before retrying.'},503); }
 }
 
 // Whitelist public advert fields so private financial data cannot enter Cars.
