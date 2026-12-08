@@ -52,7 +52,7 @@ const VEHICLE_TEMPLATE_HTML = `<!DOCTYPE html>
   <link rel="icon" href="/favicon.ico" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
       <link rel="canonical" href="https://project55motors.co.uk/vehicle" />
-<link rel="stylesheet" href="/styles.css?v=20260117b">
+<link rel="stylesheet" href="/styles.css?v=20261208">
 
 <!-- Vehicle page enhancements (scoped to this page) -->
 <style>
@@ -221,7 +221,7 @@ const VEHICLE_TEMPLATE_HTML = `<!DOCTYPE html>
                         /assets/hero-banners/hero-banner-1536.webp 1536w,
                         /assets/hero-banners/hero-banner-2048.webp 2048w,
                         /assets/hero-banners/hero-banner-5120x1440-master.webp 5120w"
-                sizes="100vw">
+                sizes="(min-width: 1792px) 1792px, 100vw">
         <img class="hero-banner"
              src="/assets/hero-banners/hero-banner-1024.jpg"
              srcset="/assets/hero-banners/hero-banner-512.jpg 512w,
@@ -229,9 +229,9 @@ const VEHICLE_TEMPLATE_HTML = `<!DOCTYPE html>
                      /assets/hero-banners/hero-banner-1024.jpg 1024w,
                      /assets/hero-banners/hero-banner-1536.jpg 1536w,
                      /assets/hero-banners/hero-banner-2048.jpg 2048w"
-             sizes="100vw"
+             sizes="(min-width: 1792px) 1792px, 100vw"
              width="2048" height="576"
-             alt="Project 55 Motors — Carefully Selected Used Cars"
+             alt="Project 55 Motors. South Shropshire. Carefully selected. Thoroughly prepared. Quality used cars. Personal service."
              loading="eager" decoding="async" fetchpriority="high" draggable="false">
     </picture>
 </header>

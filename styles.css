@@ -65,20 +65,13 @@ img{
 }
 
 
-/* =========================================================
-   HERO BANNER (public pages) — final desktop/widescreen fix
-   Build: 20260624-final
-   Goal:
-   - Keep the original banner artwork ratio intact
-   - Stop desktop/HD/ultrawide screens stretching the hero vertically
-   - Keep a premium, centred banner with solid black side fill
-   - Preserve the usable above-the-fold stock view
-   ========================================================= */
-
+/* Cap the uncropped 32:9 banner to keep stock in view on wide screens. */
 .hero-header{
   width: 100%;
+  min-height: 0;
+  height: auto;
   background:
-    radial-gradient(1000px 220px at 50% 100%, rgba(26,95,255,0.12), rgba(0,0,0,0) 66%),
+    radial-gradient(1200px 260px at 50% 100%, rgba(26,95,255,0.13), rgba(0,0,0,0) 68%),
     #000;
   display: flex;
   justify-content: center;
@@ -87,95 +80,19 @@ img{
   border-bottom: 1px solid rgba(255,255,255,0.06);
 }
 
-/* The picture element controls the black hero band.
-   The image inside is not stretched; it is allowed to sit at its proper ratio. */
-.hero-header .hero-picture,
-.hero-header picture{
-  width: 100%;
-  max-width: 2048px;
-  height: clamp(145px, 15vw, 285px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #000;
-  transition: height 260ms ease, opacity 260ms ease, filter 260ms ease;
-}
-
-/* Default/mobile behaviour: keep the artwork fully visible. */
-.hero-header .hero-banner,
-.hero-header img{
+.hero-header .hero-picture{
   display: block;
   width: 100%;
-  height: 100%;
-  max-width: 2048px;
+  max-width: 1792px;
+  aspect-ratio: 32 / 9;
+}
+
+.hero-header .hero-banner{
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 32 / 9;
   object-fit: contain;
-  object-position: center;
-}
-
-/* Optional premium scroll state.
-   Add/remove .is-scrolled on .hero-header with a tiny JS listener. */
-.hero-header.is-scrolled .hero-picture,
-.hero-header.is-scrolled picture{
-  height: clamp(120px, 11vw, 210px);
-  opacity: 0.96;
-  filter: saturate(0.96) contrast(1.02);
-}
-
-/* Mobile tuning — intentionally close to the previous mobile/iPad feel. */
-@media (max-width: 640px){
-  .hero-header .hero-picture,
-  .hero-header picture{
-    height: clamp(120px, 32vw, 220px);
-  }
-
-  .hero-header.is-scrolled .hero-picture,
-  .hero-header.is-scrolled picture{
-    height: clamp(96px, 25vw, 170px);
-  }
-}
-
-/* Desktop: stronger presence than the previous after version, without returning to 100vh. */
-@media (min-width: 1024px){
-  .hero-header .hero-picture,
-  .hero-header picture{
-    height: clamp(220px, 18vw, 315px);
-  }
-
-  .hero-header .hero-banner,
-  .hero-header img{
-    width: auto;
-    height: 100%;
-    max-width: min(100vw, 2048px);
-    object-fit: contain;
-  }
-
-  .hero-header.is-scrolled .hero-picture,
-  .hero-header.is-scrolled picture{
-    height: clamp(160px, 12vw, 230px);
-  }
-}
-
-/* Large desktop / ultrawide: final 34-inch monitor tuning.
-   This is deliberately larger than the previous 260px version, but still shallow enough
-   to leave the stock cards visible above the fold. */
-@media (min-width: 1800px){
-  .hero-header .hero-picture,
-  .hero-header picture{
-    height: 340px;
-  }
-
-  .hero-header.is-scrolled .hero-picture,
-  .hero-header.is-scrolled picture{
-    height: 235px;
-  }
-}
-
-/* Very tall/very wide displays: hard cap so the hero never dominates again. */
-@media (min-width: 2400px){
-  .hero-header .hero-picture,
-  .hero-header picture{
-    height: 350px;
-  }
 }
 
 /* =========================================================
@@ -2564,106 +2481,4 @@ body.admin-body{
   white-space: normal;
   line-height: 1.25;
   min-height: 44px;
-}
-
-
-/* =========================================================
-   HERO BANNER — decisive desktop / 34-inch widescreen override
-   Build: 20260624b
-   Why this is at the end:
-   - It deliberately wins over earlier hero rules.
-   - It also neutralises the optional .is-scrolled shrink state, which can make
-     the banner look unchanged/small even after the main hero height is edited.
-   Result:
-   - The banner artwork is larger than the previous tiny desktop version.
-   - The artwork remains centred and unstretched.
-   - Solid black side fill remains on widescreen monitors.
-   - Stock cards should still be visible above the fold on 1080p/1440p desktop.
-   ========================================================= */
-
-.hero-header{
-  min-height: 0 !important;
-  height: auto !important;
-  background:
-    radial-gradient(1200px 260px at 50% 100%, rgba(26,95,255,0.13), rgba(0,0,0,0) 68%),
-    #000 !important;
-  display: flex !important;
-  justify-content: center !important;
-  align-items: center !important;
-  overflow: hidden !important;
-}
-
-/* Mobile/tablet default */
-.hero-header .hero-picture,
-.hero-header picture,
-.hero-header.is-scrolled .hero-picture,
-.hero-header.is-scrolled picture{
-  width: 100% !important;
-  max-width: 2048px !important;
-  height: clamp(145px, 20vw, 300px) !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  background: #000 !important;
-}
-
-/* Keep the artwork ratio correct. No vertical stretching. */
-.hero-header .hero-banner,
-.hero-header img,
-.hero-header.is-scrolled .hero-banner,
-.hero-header.is-scrolled img{
-  display: block !important;
-  width: auto !important;
-  height: 100% !important;
-  max-width: min(100vw, 2048px) !important;
-  object-fit: contain !important;
-  object-position: center !important;
-}
-
-/* Phones: preserve the current successful small-screen behaviour. */
-@media (max-width: 640px){
-  .hero-header .hero-picture,
-  .hero-header picture,
-  .hero-header.is-scrolled .hero-picture,
-  .hero-header.is-scrolled picture{
-    height: clamp(120px, 32vw, 220px) !important;
-  }
-
-  .hero-header .hero-banner,
-  .hero-header img,
-  .hero-header.is-scrolled .hero-banner,
-  .hero-header.is-scrolled img{
-    width: 100% !important;
-    height: 100% !important;
-  }
-}
-
-/* Desktop / HD: larger than the current version, but still controlled. */
-@media (min-width: 1024px){
-  .hero-header .hero-picture,
-  .hero-header picture,
-  .hero-header.is-scrolled .hero-picture,
-  .hero-header.is-scrolled picture{
-    height: clamp(315px, 20vw, 380px) !important;
-  }
-}
-
-/* 34-inch ultrawide tuning. */
-@media (min-width: 1800px){
-  .hero-header .hero-picture,
-  .hero-header picture,
-  .hero-header.is-scrolled .hero-picture,
-  .hero-header.is-scrolled picture{
-    height: 420px !important;
-  }
-}
-
-/* Very wide screens: keep 34-inch ultrawide controlled */
-@media (min-width: 2400px){
-  .hero-header .hero-picture,
-  .hero-header picture,
-  .hero-header.is-scrolled .hero-picture,
-  .hero-header.is-scrolled picture{
-    height: 425px !important;
-  }
 }
