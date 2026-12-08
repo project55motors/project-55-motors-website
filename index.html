@@ -23,85 +23,348 @@
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png" />
 
   <style>
-    /* =========================================================
-       HOME — Premium hierarchy (Stage 5)
-       - No repeated synonyms (listings/clear/detailed)
-       - Chips communicate proof, not reworded headlines
-       ========================================================= */
-
-    .home-top{
-      width: min(1100px, 92vw);
-      margin: 12px auto 4px;
-      text-align: center;
+    .home-page{
+      --home-ink: #101922;
+      --home-accent: #f1cf93;
+      --home-gutter: clamp(16px, 4vw, 48px);
+      background: #f7f6f3;
+      color: var(--home-ink);
     }
 
-    .home-top h1{
-      margin: 0;
-      font-size: clamp(1.55rem, 2.6vw, 2.15rem);
-      letter-spacing: -0.02em;
-      font-weight: 950;
-      color: #0f172a;
+    .home-nav{
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: #0d151e;
+      color: #fff;
+      border-bottom: 1px solid #2b333b;
     }
 
-    .home-top p{
-      margin: 8px auto 0;
-      max-width: 72ch;
-      color: rgba(15,23,42,0.82);
-      line-height: 1.55;
-      font-size: 1rem;
-    }
-
-    .home-chips{
-      margin: 10px auto 0;
+    .home-nav__inner{
+      width: min(100%, 1280px);
+      margin: 0 auto;
+      padding: 4px var(--home-gutter);
       display: flex;
-      justify-content: center;
-      gap: 10px;
-      flex-wrap: nowrap;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0 clamp(8px, 3vw, 32px);
     }
 
-    .home-chip{
+    .home-nav__brand,
+    .home-nav nav a{
       display: inline-flex;
       align-items: center;
-      padding: 8px 12px;
-      border-radius: 999px;
-      border: 1px solid rgba(15,23,42,0.10);
-      background: rgba(255,255,255,0.72);
-      box-shadow: 0 10px 24px rgba(15,23,42,0.08);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      font-weight: 850;
-      color: rgba(15,23,42,0.82);
-      font-size: 0.95rem;
-      letter-spacing: 0.1px;
+      min-height: 48px;
     }
 
-    main.page-wrapper.home-stock{
-      padding-top: 12px; /* keeps stock visible sooner without crowding the intro */
+    .home-nav__brand img{
+      width: clamp(104px, 23vw, 194px);
+      height: auto;
     }
 
-    /* Reserve space while stock loads, then let the rows size to their cards. */
+    .home-nav nav{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 clamp(9px, 2.5vw, 30px);
+    }
+
+    .home-nav nav a{
+      justify-content: center;
+      min-width: 44px;
+      color: #f0efec;
+      text-decoration: none;
+      font-size: clamp(.79rem, 1.55vw, .98rem);
+      font-weight: 600;
+    }
+
+    .home-nav nav a:hover{
+      color: var(--home-accent);
+    }
+
+    .home-nav a:focus-visible,
+    .home-hero__action:focus-visible{
+      outline: 2px solid var(--home-accent);
+      outline-offset: 3px;
+    }
+
+    .home-hero{
+      background: #0d151e;
+      color: #fff;
+    }
+
+    .home-hero__inner{
+      width: min(100%, 1440px);
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      align-items: stretch;
+    }
+
+    .home-hero__copy{
+      align-self: center;
+      padding: clamp(34px, 3.1vw, 50px) var(--home-gutter);
+      padding-inline-start: calc(var(--home-gutter) + clamp(0px, (100vw - 1280px) / 2, 80px));
+    }
+
+    .home-hero__location{
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0 0 12px;
+      color: var(--home-accent);
+      font-size: .73rem;
+      font-weight: 700;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+
+    .home-hero__location::before{
+      content: "";
+      width: 20px;
+      border-top: 1px solid currentColor;
+    }
+
+    .home-hero h1,
+    .home-stock__heading{
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-weight: 400;
+      letter-spacing: -.045em;
+      line-height: 1.02;
+    }
+
+    .home-hero h1{
+      max-width: 10ch;
+      font-size: clamp(2.5rem, 5.4vw, 5rem);
+    }
+
+    .home-hero__description{
+      margin: 15px 0 0;
+      color: #e0e3e6;
+      font-size: clamp(.94rem, 1.5vw, 1.1rem);
+    }
+
+    .home-hero__action{
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      min-height: 44px;
+      margin-top: 24px;
+      padding: 8px 16px;
+      border-radius: 4px;
+      background: var(--home-accent);
+      color: var(--home-ink);
+      font-size: .9rem;
+      font-weight: 750;
+      text-decoration: none;
+    }
+
+    .home-hero__action:hover{
+      background: #ffe0aa;
+    }
+
+    .home-hero__art{
+      position: relative;
+      min-height: 320px;
+      overflow: hidden;
+    }
+
+    .home-hero__art img{
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 86%;
+    }
+
+    .home-hero__art::after{
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, #0d151e, transparent 17%);
+      pointer-events: none;
+    }
+
+    .home-assurances{
+      background: #eeece6;
+      border-bottom: 1px solid #e1ded5;
+    }
+
+    .home-assurances ul{
+      width: min(100%, 1280px);
+      margin: 0 auto;
+      padding: 14px var(--home-gutter);
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, auto));
+      justify-content: space-between;
+      gap: 8px 24px;
+      list-style: none;
+      color: #333d46;
+      font-size: .89rem;
+      font-weight: 600;
+    }
+
+    .home-assurances li{
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .home-assurances li::before{
+      content: "";
+      flex: none;
+      width: 8px;
+      height: 5px;
+      border: solid #79551d;
+      border-width: 0 0 2px 2px;
+      transform: translateY(-2px) rotate(-45deg);
+    }
+
+    .home-stock.page-wrapper{
+      max-width: 1280px;
+      padding: clamp(24px, 3vw, 42px) var(--home-gutter) clamp(38px, 6vw, 78px);
+      scroll-margin-top: 57px;
+    }
+
+    .home-stock__heading{
+      margin-bottom: 16px;
+      font-size: clamp(2.1rem, 3.8vw, 3.4rem);
+    }
+
+    .home-stock #car-grid{
+      grid-template-columns: minmax(0, 1fr);
+      gap: clamp(14px, 2vw, 24px);
+    }
+
     .home-stock .car-grid:empty{
-      min-block-size: max(0px, calc(100vh - 32rem));
-      min-block-size: max(0px, calc(100svh - 32rem));
+      min-block-size: clamp(200px, 30vh, 300px);
     }
 
-    .home-stock h2{
-      width: min(1100px, 92vw);
-      margin: 0 auto 6px;
-      font-size: 1.15rem;
-      font-weight: 950;
-      letter-spacing: -0.01em;
-      color: rgba(15,23,42,0.90);
-      text-align: center;
+    .home-stock .car-card{
+      min-width: 0;
+      border-radius: 10px;
+      box-shadow: 0 4px 18px rgb(16 25 34 / 7%);
     }
 
-    .page-intro-mini{
-      width: min(1100px, 92vw);
-      margin: 0 auto 12px;
-      color: rgba(15,23,42,0.76);
-      line-height: 1.5;
-      font-size: 0.98rem;
-      text-align: center;
+    .home-stock .car-card:hover{
+      box-shadow: 0 10px 26px rgb(16 25 34 / 14%);
+    }
+
+    .home-stock .car-image{
+      height: auto;
+      aspect-ratio: 16 / 10;
+    }
+
+    .home-stock .car-card-top{
+      flex-wrap: wrap;
+      gap: 5px 12px;
+    }
+
+    .home-stock .car-specs{
+      padding-top: 11px;
+      border-top: 1px solid #e8e6e1;
+      gap: 6px 10px;
+    }
+
+    .home-stock .car-specs .spec{
+      padding: 0;
+      border: 0;
+      background: transparent;
+    }
+
+    .home-stock .spec-value{
+      font-weight: 650;
+    }
+
+    @media (min-width: 600px){
+      .home-stock #car-grid{
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 970px){
+      .home-stock #car-grid{
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 599px){
+      .home-hero__inner{
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .home-hero__art{
+        grid-row: 1;
+        min-height: 0;
+        height: clamp(148px, 43vw, 265px);
+      }
+
+      .home-hero__art::after{
+        background: linear-gradient(0deg, #0d151e, transparent 28%);
+      }
+
+      .home-hero__copy{
+        padding: 10px var(--home-gutter) 22px;
+      }
+
+      .home-hero__location{
+        margin-bottom: 7px;
+      }
+
+      .home-hero h1{
+        max-width: none;
+        font-size: clamp(2.26rem, 8.4vw, 3.4rem);
+      }
+
+      .home-hero__description{
+        margin-top: 9px;
+      }
+
+      .home-hero__action{
+        margin-top: 14px;
+      }
+    }
+
+    @media (max-width: 760px){
+      .home-assurances ul{
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+        gap: 6px 12px;
+        padding-block: 11px;
+        font-size: .8rem;
+        line-height: 1.35;
+      }
+    }
+
+    @media (min-width: 540px) and (max-height: 500px) and (orientation: landscape){
+      .home-hero__inner{
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      }
+
+      .home-hero__art{
+        grid-row: auto;
+        min-height: 0;
+        height: auto;
+      }
+
+      .home-hero__art::after{
+        background: linear-gradient(90deg, #0d151e, transparent 17%);
+      }
+
+      .home-hero__copy{
+        padding: 20px var(--home-gutter);
+      }
+
+      .home-hero h1{
+        font-size: 2.35rem;
+      }
+    }
+
+    @media (max-width: 380px){
+      .home-assurances li{
+        gap: 6px;
+      }
     }
 
     .home-part-exchange{
@@ -328,127 +591,101 @@
       }
     }
 
-    @media (max-width: 900px){ .home-chips{ flex-wrap: wrap; } }
-
-    @media (max-width: 640px){
-      .home-top{ margin: 10px auto 4px; }
-      .home-top p{ font-size: 0.98rem; }
-      .home-chip{ font-size: 0.88rem; padding: 8px 10px; }
-      main.page-wrapper.home-stock{ padding-top: 10px; }
-    }
   </style>
 </head>
-<script>
-
-  const hero = document.querySelector('.hero-header');
-
-  window.addEventListener('scroll', () => {
-
-    hero?.classList.toggle('is-scrolled', window.scrollY > 40);
-
-  }, { passive: true });
-
-</script>
-<body>
-  <!-- HERO -->
-  <header class="hero-header">
-    <picture class="hero-picture">
-      <source
-        type="image/webp"
-        srcset="/assets/hero-banners/hero-banner-512.webp 512w,
-                /assets/hero-banners/hero-banner-768.webp 768w,
-                /assets/hero-banners/hero-banner-1024.webp 1024w,
-                /assets/hero-banners/hero-banner-1536.webp 1536w,
-                /assets/hero-banners/hero-banner-2048.webp 2048w,
-                /assets/hero-banners/hero-banner-5120x1440-master.webp 5120w"
-        sizes="(min-width: 1792px) 1792px, 100vw"
-      />
-      <img
-        class="hero-banner"
-        src="/assets/hero-banners/hero-banner-1024.jpg"
-        srcset="/assets/hero-banners/hero-banner-512.jpg 512w,
-                /assets/hero-banners/hero-banner-768.jpg 768w,
-                /assets/hero-banners/hero-banner-1024.jpg 1024w,
-                /assets/hero-banners/hero-banner-1536.jpg 1536w,
-                /assets/hero-banners/hero-banner-2048.jpg 2048w"
-        sizes="(min-width: 1792px) 1792px, 100vw"
-        width="2048" height="576"
-        alt="Project 55 Motors. South Shropshire. Carefully selected. Thoroughly prepared. Quality used cars. Personal service."
-        loading="eager" decoding="async" fetchpriority="high" draggable="false"
-      />
-    </picture>
+<body class="home-page">
+  <header class="home-nav">
+    <div class="home-nav__inner">
+      <a class="home-nav__brand" href="/" aria-current="page" aria-label="Project 55 Motors home">
+        <img src="/assets/home-wordmark.webp" width="384" height="65" alt="">
+      </a>
+      <nav aria-label="Primary">
+        <a href="/inventory">Stock</a>
+        <a href="/about">About</a>
+        <a href="/contact">Contact</a>
+      </nav>
+    </div>
   </header>
 
-  <!-- NAV -->
-  <nav class="main-nav" aria-label="Primary">
-    <div class="main-nav-inner">
-      <a class="active" href="/">Home</a>
-      <a href="/inventory">Current Stock</a>
-      <a href="/about">About</a>
-      <a href="/contact">Contact</a>
-    </div>
-  </nav>
-
-  <!-- INTRO -->
-  <section class="home-top">
-    <h1>Premium used cars</h1>
-    <p>Based in South Shropshire — happy to work with buyers further afield for the right car</p>
-
-    <div class="home-chips" aria-label="Buying confidence">
-      <span class="home-chip">Comprehensive pre-sale inspection</span>
-      <span class="home-chip">Service history checked</span>
-      <span class="home-chip">3-month Warrantywise cover included</span>
-      <span class="home-chip">HPI checked</span>
-    </div>
-  </section>
-
-  <!-- STOCK GRID (same renderer as /inventory) -->
-  <main class="page-wrapper home-stock" id="stock">
-    <h2>Current stock</h2>
-    <p class="page-intro-mini">Select a vehicle for full details, photographs and enquiry options</p>
-    <div id="car-grid" class="car-grid"></div>
-    <section class="home-part-exchange" aria-labelledby="home-part-exchange-heading">
-      <div>
-        <h2 id="home-part-exchange-heading">Part exchange your car</h2>
-        <p>Get a no-obligation quote for your car</p>
-      </div>
-      <a class="home-part-exchange__link" href="/part-exchange">Request a quote <span aria-hidden="true">→</span></a>
-    </section>
-    <section class="customer-reviews" aria-labelledby="customer-reviews-heading" aria-roledescription="carousel">
-      <div class="customer-reviews__heading">
-        <p class="customer-reviews__label">Selected Google reviews</p>
-        <h2 id="customer-reviews-heading">What our customers say</h2>
-      </div>
-      <div class="customer-reviews__quote">
-        <p class="customer-reviews__stars" role="img" aria-label="5 out of 5 stars">★★★★★</p>
-        <div class="customer-reviews__slides" id="customer-review-slides">
-          <figure class="customer-review">
-            <blockquote>“What a truly amazing experience it was dealing with Nathan during the part exchange of our VW Polo to a wonderful newer version.”</blockquote>
-            <figcaption>Peter Dunford</figcaption>
-          </figure>
-          <figure class="customer-review" aria-hidden="true">
-            <blockquote>“Smooth and slick process. 10/10 recommend!”</blockquote>
-            <figcaption>Alex Dent</figcaption>
-          </figure>
-          <figure class="customer-review" aria-hidden="true">
-            <blockquote>“I'm very happy with my purchase and wouldn't hesitate to buy from Project 55 Motors again in the future.”</blockquote>
-            <figcaption>Vicky Amps</figcaption>
-          </figure>
-          <figure class="customer-review" aria-hidden="true">
-            <blockquote>“Nathan provided knowledgeable, helpful advice throughout the whole process.”</blockquote>
-            <figcaption>Angela Cole</figcaption>
-          </figure>
+  <main>
+    <section class="home-hero" aria-labelledby="home-heading">
+      <div class="home-hero__inner">
+        <div class="home-hero__copy">
+          <p class="home-hero__location">South Shropshire</p>
+          <h1 id="home-heading">Premium used cars</h1>
+          <p class="home-hero__description">Carefully selected. Thoroughly prepared.</p>
+          <a class="home-hero__action" href="#stock">Browse stock <span aria-hidden="true">↓</span></a>
+        </div>
+        <div class="home-hero__art">
+          <img
+            src="/assets/hero-banners/home-shropshire-640.webp"
+            srcset="/assets/hero-banners/home-shropshire-640.webp 640w,
+                    /assets/hero-banners/home-shropshire-1280.webp 1280w"
+            sizes="(max-width: 599px) 100vw, (max-width: 1440px) 58vw, 840px"
+            width="1280" height="838"
+            alt="BMW convertible on a Shropshire road at sunset"
+            fetchpriority="high"
+          >
         </div>
       </div>
-      <a class="customer-reviews__source" href="https://share.google/aC8VzGdtGGjXXNT9o">
-        <img class="customer-reviews__google-logo" src="/assets/brands/google-g.png" width="54" height="54" alt="" loading="lazy" decoding="async">
-        <span>Read on Google</span>
-      </a>
-      <div class="customer-reviews__controls" hidden>
-        <button class="customer-reviews__arrow customer-reviews__arrow--previous" type="button" aria-label="Previous review" aria-controls="customer-review-slides"></button>
-        <button class="customer-reviews__arrow" type="button" aria-label="Next review" aria-controls="customer-review-slides"></button>
-      </div>
-      <span class="customer-reviews__status" role="status"></span>
+    </section>
+
+    <section class="home-assurances" aria-label="Vehicle checks and warranty">
+      <ul role="list">
+        <li>Pre-sale inspected</li>
+        <li>HPI checked</li>
+        <li>Service history checked</li>
+        <li>3-month Warrantywise cover</li>
+      </ul>
+    </section>
+
+    <!-- Uses the same stock renderer as /inventory. -->
+    <section class="page-wrapper home-stock" id="stock" aria-labelledby="home-stock-heading">
+      <h2 class="home-stock__heading" id="home-stock-heading">Current stock</h2>
+      <div id="car-grid" class="car-grid"></div>
+      <section class="home-part-exchange" aria-labelledby="home-part-exchange-heading">
+        <div>
+          <h2 id="home-part-exchange-heading">Part exchange your car</h2>
+          <p>Get a no-obligation quote for your car</p>
+        </div>
+        <a class="home-part-exchange__link" href="/part-exchange">Request a quote <span aria-hidden="true">→</span></a>
+      </section>
+      <section class="customer-reviews" aria-labelledby="customer-reviews-heading" aria-roledescription="carousel">
+        <div class="customer-reviews__heading">
+          <p class="customer-reviews__label">Selected Google reviews</p>
+          <h2 id="customer-reviews-heading">What our customers say</h2>
+        </div>
+        <div class="customer-reviews__quote">
+          <p class="customer-reviews__stars" role="img" aria-label="5 out of 5 stars">★★★★★</p>
+          <div class="customer-reviews__slides" id="customer-review-slides">
+            <figure class="customer-review">
+              <blockquote>“What a truly amazing experience it was dealing with Nathan during the part exchange of our VW Polo to a wonderful newer version.”</blockquote>
+              <figcaption>Peter Dunford</figcaption>
+            </figure>
+            <figure class="customer-review" aria-hidden="true">
+              <blockquote>“Smooth and slick process. 10/10 recommend!”</blockquote>
+              <figcaption>Alex Dent</figcaption>
+            </figure>
+            <figure class="customer-review" aria-hidden="true">
+              <blockquote>“I'm very happy with my purchase and wouldn't hesitate to buy from Project 55 Motors again in the future.”</blockquote>
+              <figcaption>Vicky Amps</figcaption>
+            </figure>
+            <figure class="customer-review" aria-hidden="true">
+              <blockquote>“Nathan provided knowledgeable, helpful advice throughout the whole process.”</blockquote>
+              <figcaption>Angela Cole</figcaption>
+            </figure>
+          </div>
+        </div>
+        <a class="customer-reviews__source" href="https://share.google/aC8VzGdtGGjXXNT9o">
+          <img class="customer-reviews__google-logo" src="/assets/brands/google-g.png" width="54" height="54" alt="" loading="lazy" decoding="async">
+          <span>Read on Google</span>
+        </a>
+        <div class="customer-reviews__controls" hidden>
+          <button class="customer-reviews__arrow customer-reviews__arrow--previous" type="button" aria-label="Previous review" aria-controls="customer-review-slides"></button>
+          <button class="customer-reviews__arrow" type="button" aria-label="Next review" aria-controls="customer-review-slides"></button>
+        </div>
+        <span class="customer-reviews__status" role="status"></span>
+      </section>
     </section>
   </main>
 
