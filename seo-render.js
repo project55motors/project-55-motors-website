@@ -274,6 +274,7 @@ const VEHICLE_TEMPLATE_HTML = `<!DOCTYPE html>
                 <p id="vehicle-price" class="vehicle-price"></p>
             </div>
             <p id="vehicle-reg" class="vehicle-reg"></p>
+            <p id="vehicle-summary" class="vehicle-reg"></p>
 
             <div id="vehicle-description" class="vehicle-description"></div>
 
@@ -337,8 +338,7 @@ const VEHICLE_TEMPLATE_HTML = `<!DOCTYPE html>
 <!-- SCRIPTS -->
 <script src="/site-config.js?v=20260117b"></script>
 <script src="/site.js?v=20260117b"></script>
-<script src="/vehicle.js?v=20260221a" defer></script>
-<script defer src="/final-seo.js?v=20260117b"></script>
+<script src="/vehicle.js?v=20261129a" defer></script>
   <script src="/admin-shortcut.js?v=20260117b"></script>
 
 <!-- Anonymous analytics ping (aggregated) -->
@@ -392,13 +392,38 @@ function escapeHtml(s) {
     .replaceAll("'", "&#039;");
 }
 
-function formatGBP(n) {
-  const num = Number(String(n ?? "").replace(/[^\d.]/g, ""));
-  if (!Number.isFinite(num)) return "";
+function stockNumber(value) {
+  const text = String(value ?? "").trim().replace(/[£,]/g, "");
+  if (!/^\d+(?:\.\d+)?$/.test(text)) return undefined;
+  const number = Number(text);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+function stockStatus(rec) {
+  return String(rec?.fields?.Status || "").trim().toLowerCase().replace(/[ -]+/g, "_");
+}
+
+function isAvailable(rec) {
+  return ["available", "for_sale", "live"].includes(stockStatus(rec));
+}
+
+function isPublicVehicle(rec, sold) {
+  const status = stockStatus(rec);
+  if (!status || status === "hidden" || status === "inactive") return false;
+  if (status !== "sold") return true;
+  const keepDays = sold?.keepDays ?? 30;
+  const soldAt = rec.__p55?.soldAtTs;
+  return sold?.showSold !== false && keepDays > 0 &&
+    (!soldAt || Date.now() - soldAt <= keepDays * 86400000);
+}
+
+function formatGBP(num) {
+  if (num === undefined) return "POA";
   return new Intl.NumberFormat("en-GB", {
     style: "currency",
     currency: "GBP",
-    maximumFractionDigits: 0
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2
   }).format(num);
 }
 
@@ -474,8 +499,11 @@ async function fetchStockJson({ bypassCache = false } = {}) {
   return last;
 }
 
-function buildWhatsAppLink({ titleCore, canonicalUrl }) {
-  const msg = `Hi Nathan, I'm interested in your ${titleCore}. Is it still available?\n\n${canonicalUrl}`;
+function buildWhatsAppLink({ titleCore, canonicalUrl, sold }) {
+  const enquiry = sold
+    ? `I saw the ${titleCore} has sold. Do you have anything similar?`
+    : `I'm interested in your ${titleCore}. Is it still available?`;
+  const msg = `Hi Nathan, ${enquiry}\n\n${canonicalUrl}`;
   return `https://wa.me/${WHATSAPP_PHONE_E164}?text=${encodeURIComponent(msg)}`;
 }
 
@@ -627,8 +655,8 @@ function buildVehicleSchema(rec, canonicalUrl) {
   const f = rec.fields || {};
   const makeModel = String(f.Make_Model || "").trim();
   const reg = String(f.Registration || "").trim();
-  const price = Number(String(f.Price ?? "").replace(/[^\d.]/g, ""));
-  const mileage = Number(String(f.Mileage ?? "").replace(/[^\d.]/g, ""));
+  const price = stockNumber(f.Price);
+  const mileage = stockNumber(f.Mileage);
 
   const images = Array.isArray(f.Photos)
     ? f.Photos.map(p => p?.url).filter(Boolean).slice(0, 10)
@@ -639,9 +667,9 @@ function buildVehicleSchema(rec, canonicalUrl) {
     "@graph": [
       {
         "@type": "AutoDealer",
-        "@id": `${canonicalUrl}#dealer`,
+        "@id": `${CANONICAL_ORIGIN}/#dealer`,
         "name": "Project 55 Motors",
-        "url": CANONICAL_ORIGIN,
+        "url": `${CANONICAL_ORIGIN}/`,
         "areaServed": "GB",
         "address": {
           "@type": "PostalAddress",
@@ -656,18 +684,18 @@ function buildVehicleSchema(rec, canonicalUrl) {
         "name": [makeModel, reg].filter(Boolean).join(" • "),
         "image": images.length ? images : undefined,
         "mileageFromOdometer": Number.isFinite(mileage)
-          ? { "@type": "QuantitativeValue", "value": Math.round(mileage), "unitCode": "SMI" }
+          ? { "@type": "QuantitativeValue", "value": mileage, "unitCode": "SMI" }
           : undefined,
         "fuelType": f.Fuel_type || undefined,
         "vehicleTransmission": f.Transmission || undefined,
-        "offers": Number.isFinite(price)
+        "offers": isAvailable(rec) && price > 0
           ? {
               "@type": "Offer",
               "priceCurrency": "GBP",
-              "price": Math.round(price),
+              "price": price,
               "availability": "https://schema.org/InStock",
               "url": canonicalUrl,
-              "seller": { "@id": `${canonicalUrl}#dealer` }
+              "seller": { "@id": `${CANONICAL_ORIGIN}/#dealer` }
             }
           : undefined
       }
@@ -683,11 +711,19 @@ function renderVehiclePage(rec) {
 
   const canonicalUrl = CANONICAL_ORIGIN + canonicalPathFor(rec);
   const ogImage = pickFirstPhoto(rec);
-  const price = formatGBP(f.Price);
+  const amount = stockNumber(f.Price);
+  const price = formatGBP(amount > 0 ? amount : undefined);
+  const mileage = stockNumber(f.Mileage);
+  const status = isAvailable(rec) ? "Available" : String(f.Status || "").trim().replace(/_/g, " ");
+  const summary = [
+    status && `Availability: ${status}`,
+    mileage !== undefined && `${mileage.toLocaleString("en-GB")} miles`,
+    "Cleobury Mortimer, South Shropshire"
+  ].filter(Boolean).join(" • ");
 
   const shortDesc = String(f.Short_Description || "").trim();
   const fullDesc = String(f.Full_Description || "").trim();
-  const metaDesc = (shortDesc || fullDesc || "View full specification, photos, and enquiry options at Project 55 Motors.")
+  const metaDesc = [summary, shortDesc || fullDesc].filter(Boolean).join(". ")
     .replace(/\s+/g, " ")
     .slice(0, 155);
 
@@ -711,18 +747,26 @@ function renderVehiclePage(rec) {
   html = injectBetweenTags(html, "vehicle-price", "p", escapeHtml(price));
   html = injectBetweenTags(html, "vehicle-reg", "p", reg ? escapeHtml(`Registration: ${reg}`) : "");
 
+  html = injectBetweenTags(html, "vehicle-summary", "p", escapeHtml(summary));
+
   const descHtml = descriptionToHtml(fullDesc || shortDesc);
   html = injectBetweenTags(html, "vehicle-description", "div", descHtml);
 
-  // WhatsApp: update href on existing floating button and any inline button
-  const waLink = buildWhatsAppLink({ titleCore: makeModel + (reg ? ` (${reg})` : ""), canonicalUrl });
+  const sold = stockStatus(rec) === "sold";
+  if (sold) {
+    html = html.replace(
+      '<span class="enquire-btn__main">Enquire About This Vehicle</span>',
+      '<span class="enquire-btn__main">Enquire About a Similar Vehicle</span>'
+    );
+  }
+  const waLink = buildWhatsAppLink({ titleCore, canonicalUrl, sold });
   html = setAttrOnId(html, "whatsapp-btn", "href", waLink);
 
   // Also set enquire button to go to contact with context (optional, safe)
   html = setAttrOnId(html, "enquire-btn", "onclick", "location.href='/contact';");
 
-  // Provide record data for the existing /vehicle.js (so it doesn't need to refetch)
-  const boot = `<script>window.__P55_VEHICLE__=${JSON.stringify({ id: rec.id, fields: f })};</script>`;
+  // Preserve the embedded vehicle snapshot.
+  const boot = `<script>window.__P55_VEHICLE__=${safeJsonForScriptTag(JSON.stringify({ id: rec.id, fields: f }))};</script>`;
   html = html.replace("</body>", `${boot}\n</body>`);
 
   return html;
@@ -777,10 +821,12 @@ export default {
       const urls = [
         { loc: `${CANONICAL_ORIGIN}/` },
         { loc: `${CANONICAL_ORIGIN}/inventory` },
-        { loc: `${CANONICAL_ORIGIN}/about` },
-        { loc: `${CANONICAL_ORIGIN}/contact` }
+        { loc: `${CANONICAL_ORIGIN}/about/` },
+        { loc: `${CANONICAL_ORIGIN}/contact/` }
       ];
-      for (const rec of records) urls.push({ loc: `${CANONICAL_ORIGIN}${canonicalPathFor(rec)}` });
+      for (const rec of records.filter(isAvailable)) {
+        urls.push({ loc: `${CANONICAL_ORIGIN}${canonicalPathFor(rec)}` });
+      }
 
       return new Response(buildSitemapXml(urls), {
         headers: withDiagHeaders({ "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "no-store" }, request.url, { "X-P55-Mode": "sitemap" })
@@ -830,11 +876,13 @@ export default {
       if (!id) return new Response("Not found", { status: 404 });
 
       const stockRes = await fetchStockJson();
-      if (!stockRes.ok) return new Response("Not found", { status: 404 });
+      if (!stockRes.ok) return new Response("Stock temporarily unavailable", { status: 503, headers: { "Cache-Control": "no-store" } });
 
       const records = Array.isArray(stockRes.json?.records) ? stockRes.json.records : [];
       const rec = records.find(r => r?.id === id);
-      if (!rec) return new Response("Not found", { status: 404 });
+      if (!rec || !isPublicVehicle(rec, stockRes.json?.meta?.sold)) {
+        return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
+      }
 
       const canonical = CANONICAL_ORIGIN + canonicalPathFor(rec);
       if (CANONICAL_ORIGIN + path !== canonical) return new Response(null, {
@@ -844,7 +892,7 @@ export default {
           "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"
         }
       });
-const html = renderVehiclePage(rec);
+      const html = renderVehiclePage(rec);
       return new Response(html, {
         headers: withDiagHeaders({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }, request.url, { "X-P55-Mode": "stock" })
       });
