@@ -1841,7 +1841,6 @@ window.addEventListener("resize", debounce(() => {
 let vatActive = null;
 let vatRecords = [];
 let vatRecovery = [];
-let vatReviewedHistorical = [];
 let vatHistoricalCar = null;
 let vatHistoricalReview = null;
 let vatHistoricalDirty = false;
@@ -2037,24 +2036,11 @@ function renderVatRecovery(){
   actions.append(accounts,historical);card.append(name,identity,reason,actions);el.appendChild(card);
  }
 }
-function renderVatReviewedHistorical(){
- const el=document.getElementById('vatReviewedHistoricalRows');if(!el)return;
- el.replaceChildren();
- if(!vatReviewedHistorical.length){el.textContent='No active historical-sale reviews.';return;}
- for(const item of vatReviewedHistorical){
-  const card=document.createElement('article');card.className='vat-review-card';
-  const title=document.createElement('strong');title.textContent=item.description||item.registration||item.car_id;
-  const identity=document.createElement('p');identity.textContent=item.registration||item.vin||item.car_id;
-  const facts=document.createElement('p');facts.className='admin-muted';facts.textContent=`Verified sale date: ${item.sale_date} · Evidence: ${item.evidence} · Reviewed by ${item.actor} at ${item.reviewed_at}`;
-  const button=document.createElement('button');button.type='button';button.className='admin-btn ghost';button.textContent='View review / revoke';button.addEventListener('click',()=>openHistoricalReview(item.car_id));
-  card.append(title,identity,facts,button);el.appendChild(card);
- }
-}
 async function loadVatStock(){
- const el=document.getElementById('vatStockRows'),recovery=document.getElementById('vatRecoveryRows'),historical=document.getElementById('vatReviewedHistoricalRows');
- el.textContent='Loading private stock book…';if(recovery)recovery.textContent='Checking all Sold vehicles…';if(historical)historical.textContent='Loading historical-sale reviews…';
- try{const out=await vatRequest('stock');vatRecords=out.records||[];vatRecovery=out.recovery||[];vatReviewedHistorical=out.reviewedHistorical||[];renderVatStock();renderVatRecovery();renderVatReviewedHistorical();}
- catch(e){vatRecords=[];vatRecovery=[];vatReviewedHistorical=[];el.textContent=e.message;if(recovery)recovery.textContent='Recovery check unavailable. Refresh to retry; no complete audit is assumed.';if(historical)historical.textContent='Historical-sale review check unavailable. Refresh to retry.';}
+ const el=document.getElementById('vatStockRows'),recovery=document.getElementById('vatRecoveryRows');
+ el.textContent='Loading private stock book…';if(recovery)recovery.textContent='Checking all Sold vehicles…';
+ try{const out=await vatRequest('stock');vatRecords=out.records||[];vatRecovery=out.recovery||[];renderVatStock();renderVatRecovery();}
+ catch(e){vatRecords=[];vatRecovery=[];el.textContent=e.message;if(recovery)recovery.textContent='Recovery check unavailable. Refresh to retry; no complete audit is assumed.';}
 }
 function historicalReviewStatus(message,bad=false){
  const note=document.getElementById('vatHistoricalNote');note.textContent=message;note.classList.toggle('vat-error',bad);
@@ -2100,8 +2086,9 @@ async function saveHistoricalReview(){
  try{
   const body={saleDate:form.elements.namedItem('saleDate').value,evidence:form.elements.namedItem('evidence').value,confirmed:form.elements.namedItem('confirmed').checked};
   await vatRequest(`car/${vatHistoricalCar}/historical-review`,body);
-  vatHistoricalDirty=false;historicalReviewStatus('Historical-sale review saved. Refreshing its recorded details…');
-  await loadVatStock();await openHistoricalReview(vatHistoricalCar);
+  vatHistoricalDirty=false;dialog.close();
+  await loadVatStock();
+  const note=document.getElementById('vatReportNote');note.textContent+=' Historical-sale review saved; the vehicle is excluded from VAT recovery.';
  }catch(e){historicalReviewErrors(e);}finally{buttons.forEach(b=>b.disabled=false);}
 }
 async function revokeHistoricalReview(){
