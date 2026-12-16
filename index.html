@@ -30,8 +30,10 @@
        ========================================================= */
 
     .home-top{
+      order: -2;
       width: min(1100px, 92vw);
-      margin: 12px auto 4px;
+      max-width: 100%;
+      margin: 0 auto;
       text-align: center;
     }
 
@@ -52,11 +54,17 @@
     }
 
     .home-chips{
-      margin: 10px auto 0;
+      order: -1;
+      width: min(1100px, 92vw);
+      max-width: 100%;
+      margin: 10px auto 16px;
+      padding: 0;
       display: flex;
       justify-content: center;
       gap: 10px;
       flex-wrap: nowrap;
+      list-style: none;
+      text-align: center;
     }
 
     .home-chip{
@@ -76,7 +84,9 @@
     }
 
     main.page-wrapper.home-stock{
-      padding-top: 12px; /* keeps stock visible sooner without crowding the intro */
+      display: flex;
+      flex-direction: column;
+      padding-top: 12px;
     }
 
     /* Reserve space while stock loads, then let the rows size to their cards. */
@@ -330,11 +340,68 @@
 
     @media (max-width: 900px){ .home-chips{ flex-wrap: wrap; } }
 
-    @media (max-width: 640px){
-      .home-top{ margin: 10px auto 4px; }
-      .home-top p{ font-size: 0.98rem; }
-      .home-chip{ font-size: 0.88rem; padding: 8px 10px; }
-      main.page-wrapper.home-stock{ padding-top: 10px; }
+    @media (max-width: 640px), (max-width: 950px) and (max-height: 500px) and (orientation: landscape){
+      /* Keep the page title available to screen readers. */
+      .home-top{
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      .home-top p,
+      .page-intro-mini{
+        display: none;
+      }
+
+      .home-inventory > h2{
+        width: auto;
+        margin: 0 0 10px;
+        font-size: 1.25rem;
+        font-weight: 750;
+        line-height: 1.2;
+        text-align: left;
+      }
+
+      .home-chips{
+        order: 0;
+        display: grid;
+        grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+        width: min(100%, 27rem);
+        margin: 20px auto 0;
+        gap: 6px 8px;
+      }
+
+      .home-chip{
+        justify-content: center;
+        padding: 6px 8px;
+        font-size: .8125rem;
+        font-weight: 700;
+        line-height: 1.25;
+        letter-spacing: normal;
+        overflow-wrap: anywhere;
+        box-shadow: 0 2px 8px rgba(15,23,42,0.05);
+      }
+    }
+
+    @media (max-width: 480px){
+      .main-nav .main-nav-inner{
+        justify-content: safe center;
+        gap: clamp(4px, 1.5vw, 8px);
+        padding: 5px 8px;
+      }
+
+      .main-nav a{
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 44px;
+        min-height: 44px;
+        padding: 6px clamp(5px, 1.6vw, 9px);
+        font-size: .875rem;
+      }
     }
   </style>
 </head>
@@ -389,24 +456,23 @@
     </div>
   </nav>
 
-  <!-- INTRO -->
-  <section class="home-top">
-    <h1>Premium used cars</h1>
-    <p>Based in South Shropshire — happy to work with buyers further afield for the right car</p>
-
-    <div class="home-chips" aria-label="Buying confidence">
-      <span class="home-chip">Comprehensive pre-sale inspection</span>
-      <span class="home-chip">Service history checked</span>
-      <span class="home-chip">3-month Warrantywise cover included</span>
-      <span class="home-chip">HPI checked</span>
-    </div>
-  </section>
-
-  <!-- STOCK GRID (same renderer as /inventory) -->
-  <main class="page-wrapper home-stock" id="stock">
-    <h2>Current stock</h2>
-    <p class="page-intro-mini">Select a vehicle for full details, photographs and enquiry options</p>
-    <div id="car-grid" class="car-grid"></div>
+  <main class="page-wrapper home-stock">
+    <header class="home-top">
+      <h1>Premium used cars</h1>
+      <p>Based in South Shropshire — happy to work with buyers further afield for the right car</p>
+    </header>
+    <!-- Uses the same stock renderer as /inventory. -->
+    <section class="home-inventory" id="stock" aria-labelledby="current-stock-heading">
+      <h2 id="current-stock-heading">Current stock</h2>
+      <p class="page-intro-mini">Select a vehicle for full details, photographs and enquiry options</p>
+      <div id="car-grid" class="car-grid"></div>
+    </section>
+    <ul class="home-chips" role="list" aria-label="Buying confidence">
+      <li class="home-chip">Comprehensive pre-sale inspection</li>
+      <li class="home-chip">Service history checked</li>
+      <li class="home-chip">3-month Warrantywise cover included</li>
+      <li class="home-chip">HPI checked</li>
+    </ul>
     <section class="home-part-exchange" aria-labelledby="home-part-exchange-heading">
       <div>
         <h2 id="home-part-exchange-heading">Part exchange your car</h2>
