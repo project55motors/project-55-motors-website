@@ -1257,6 +1257,13 @@ async function save(id, btn) {
     ...(hpiVal !== null ? { HPI_report_number: hpiVal } : {})
   };
 
+  if (fields.Status === 'Reserved' && lastCars.find(car => car.id === id)?.Status !== 'Reserved') {
+    // Keep the saved advert status until Record deposit & reserve succeeds.
+    delete fields.Status;
+    await openVat(id, fields, 'Deposit');
+    return;
+  }
+
   if (fields.Status === 'Sold') {
     await openVat(id, fields, 'Sale');
     return;
@@ -1952,7 +1959,7 @@ async function openVat(id, pendingFields = {}, section = 'Vehicle') {
   else if(vatAdvert.Status==='Sold'&&!vatActive.completed_at)vatAdvert.Status=current.Status||'';
   vatDraw(vatActive.data);
   vatShow(vatActive.stock_no==null?`Record purchase · ${vatActive.data.description}`:`Stock ${String(vatActive.stock_no).padStart(6,'0')} · ${vatActive.data.description}`);
-  vatStatus(vatActive.completed_at?`Stock-book entry completed · Zoho invoice ${vatActive.snapshot.salesInvoice}. ${vatActive.synced?'Website status synchronised.':'Website status sync pending — use Retry website sync.'}`:vatRecoveringSold?'Already Sold: verify the actual sale date against the invoice. For sales on or after 1 November 2026, record the original purchase and completed sale details. Earlier sales need separate historical review. Unknown facts stay blank; saving a purchase does not change the Sold status.':vatActive.stock_no==null?'This vehicle needs its original purchase details, even if acquired before the VAT upgrade. Enter verified invoice information; no accounting dates or prices have been assumed. Complete the sale check before marking Sold.':'Purchase recorded. Add sale details when ready; required fields are checked again before completion.');
+  vatStatus(vatActive.completed_at?`Stock-book entry completed · Zoho invoice ${vatActive.snapshot.salesInvoice}. ${vatActive.synced?'Website status synchronised.':'Website status sync pending — use Retry website sync.'}`:vatRecoveringSold?'Already Sold: verify the actual sale date against the invoice. For sales on or after 1 November 2026, record the original purchase and completed sale details. Earlier sales need separate historical review. Unknown facts stay blank; saving a purchase does not change the Sold status.':section==='Deposit'?(vatActive.stock_no==null?'Complete the original purchase details and deposit fields, then choose Record deposit & reserve.':'Enter the deposit date, amount and payment reference, then choose Record deposit & reserve.'):vatActive.stock_no==null?'This vehicle needs its original purchase details, even if acquired before the VAT upgrade. Enter verified invoice information; no accounting dates or prices have been assumed. Complete the sale check before marking Sold.':'Purchase recorded. Add sale details when ready; required fields are checked again before completion.');
  }catch(e){alert(e.message);}
 }
 window.openVat=openVat;
