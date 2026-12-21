@@ -421,16 +421,31 @@ async function loadCars() {
     if (!res.ok) throw new Error(`API error ${res.status}`);
 
     const data = await res.json();
-    const records = Array.isArray(data?.records) ? data.records : [];
+    const statusOf = record => {
+      const raw = record?.fields?.Status;
+      return normStatus(raw?.name ?? raw);
+    };
+
+    const sold = data?.meta?.sold;
+    const keepDays = Number(sold?.keepDays ?? 30);
+    const cutoff = Date.now() - (Number.isFinite(keepDays) ? keepDays : 30) * 86400000;
+    const records = (Array.isArray(data?.records) ? data.records : []).filter(record => {
+      const status = statusOf(record);
+      if (!status || status === "hidden") return false;
+      if (status !== "sold") return true;
+      if (sold?.showSold === false || keepDays <= 0) return false;
+
+      // As on the vehicle page, keep legacy listings without a known sale date.
+      const soldAt = Number(record?.__p55?.soldAtTs);
+      return !(soldAt > 0) || soldAt > cutoff;
+    });
 
     // Public display priority:
     // Available first, then Reserved, In Prep, Arriving Soon and Sold.
     // JavaScript's stable sort preserves the existing Airtable / Sort_Index
     // order within each status group.
     const statusPriority = (record) => {
-      const raw = getField(record?.fields || {}, ["Status"]);
-      const value = (raw && typeof raw === "object" && "name" in raw) ? raw.name : raw;
-      const status = normStatus(value);
+      const status = statusOf(record);
 
       if (status === "available" || status === "for_sale" || status === "live") return 0;
       if (status === "reserved") return 1;
@@ -456,10 +471,6 @@ async function loadCars() {
 
     sortedRecords.forEach((rec) => {
       const f = rec.fields || {};
-
-      // Option B: treat empty/hidden status as non-public.
-      const _statusNorm0 = normStatus(f.Status);
-      if (!_statusNorm0 || _statusNorm0 === "hidden") return;
 
       const title = fmtVehicleTitle(getField(f, ["Make_Model", "Title", "Vehicle", "Name"]));
       const price = fmtPrice(getField(f, ["Price", "Asking_Price"]));
@@ -505,9 +516,7 @@ async function loadCars() {
       // Status overlays (premium)
       // - SOLD keeps the diagonal ribbon
       // - RESERVED / IN_PREP / ARRIVING_SOON get a subtle glass “chip” overlay
-      const statusRaw = getField(f, ["Status"]);
-      const statusVal = (statusRaw && typeof statusRaw === "object" && "name" in statusRaw) ? statusRaw.name : statusRaw;
-      const statusNorm = normStatus(statusVal);
+      const statusNorm = statusOf(rec);
 
       if (statusNorm === "sold") {
         card.classList.add("is-sold");
