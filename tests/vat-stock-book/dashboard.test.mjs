@@ -480,3 +480,22 @@ test('AI review, generation, approval and associated event wiring are byte-prese
   const aiSection = code => code.slice(code.indexOf('/* ---------- AI review modal ---------- */'), code.indexOf('const num ='));
   assert.equal(sha256(aiSection(source)), aiBaseline.dashboardReviewSectionSha256);
 });
+
+test('Reserved opens Deposit with pending edits and defers the status change', async () => {
+  const calls = [];
+  const row = { querySelector: selector => ({ querySelector: () => ({ value: selector === 'td.col-status' ? 'Reserved' : selector === 'td.col-price' ? '9999' : '' }) }) };
+  const ctx = context(['save'], {
+    lastCars: [{ id: 'recOld', Status: 'Available' }],
+    txt: value => value || null,
+    num: value => value ? Number(value) : null,
+    openVat: (...args) => calls.push(args),
+    setRowBusy: () => assert.fail('Premature status update'),
+  });
+  await ctx.save('recOld', { closest: () => row });
+  assert.equal(calls.length, 1);
+  const [[id, fields, section]] = calls;
+  assert.equal(id, 'recOld');
+  assert.equal(section, 'Deposit');
+  assert.equal(fields.Price, 9999);
+  assert.equal(fields.Status, undefined);
+});
