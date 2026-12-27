@@ -21,7 +21,7 @@ async function exercise(){
  for(const args of [[{vin:'abc'},[],[{VIN:'ABC'}]],[{salesInvoice:'123'},[{data:{salesInvoice:'123'}}],[]],[{purchaseInvoice:'123',supplierName:'BCA'},[{data:{purchaseInvoice:'123',supplierName:'bca'}}],[]]]){
    let blocked=false;try{checkImportedDuplicates(...args)}catch{blocked=true}assert(blocked);
  }
- let calls=0; fetch=fakeFetch;
+ let calls=0, expected='fake'; fetch=fakeFetch;
  const env={DOCUMENT_IMPORT:'enabled',OPENAI_API_KEY:'fake'};
  const req={method:'POST',url:'https://example.org/api/document-draft',headers:{get:k=>({'Origin':'https://example.org','Content-Type':'application/json','Content-Length':'100'})[k]},json:async()=>({kind:'purchase',file:'data:application/pdf;base64,JVBERi0x'})};
  const json=(obj,status=200)=>({obj,status});
@@ -29,9 +29,14 @@ async function exercise(){
  assert((await readStockDocument({...req,method:'GET'},env,json)).status===403);
  assert((await readStockDocument({...req,json:async()=>({kind:'purchase',file:'https://example.org'})},env,json)).status===400);
  assert((await readStockDocument(req,env,json)).status===200);
- assert(calls===1);
+ assert((await readStockDocument(req,{...env,OPEN_API_KEY:'alternate'},json)).status===200);
+ expected='alternate';
+ assert((await readStockDocument(req,{DOCUMENT_IMPORT:'enabled',OPEN_API_KEY:'alternate'},json)).status===200);
+ assert((await readStockDocument(req,{DOCUMENT_IMPORT:'enabled'},json)).status===503);
+ assert(calls===3);
  async function fakeFetch(url,options){
    calls++;
+   assert(options.headers.Authorization==='Bearer '+expected);
    const payload=JSON.parse(options.body);
    assert(payload.store===false && !payload.text.format.schema.required.includes('eligibilityConfirmed'));
    const draft=Object.fromEntries(payload.text.format.schema.required.map(k=>[k,'']));
