@@ -228,3 +228,29 @@ test('real Chromium: enrollment then rejected sale preserves typed fields and su
   assert.deepEqual(errors,[]);
  }finally{await close();await browser.close();}
 });
+
+
+test('Document review fills a draft only and leaves legal checks blank',{skip:!enabled}, async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ try {
+  const {page,calls,errors}=await setup(browser,{api:({path})=>path==='/api/document-draft'?{body:{draft:{
+   description:'Test car',registration:'ZZ99 ABC',supplierName:'BCA',hammer:'100',fees:'25',purchasePrice:'125',eligibilityConfirmed:true,purchaseClass:'margin'
+  }}}:undefined});
+  page.setDefaultTimeout(4000);
+  await page.locator('#addCarBtn').click();
+  const dialog=page.locator('dialog[open]');
+  await dialog.locator('input[type=file]').setInputFiles({name:'sample.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
+  assert(!calls.some(c=>c.path==='/api/document-draft'));
+  await page.getByText('Send to OpenAI & read',{exact:true}).click();
+  await page.getByText('Fill selected fields',{exact:true}).click();
+  const field=k=>page.locator('#vatForm [name="'+k+'"]');
+  assert.equal(await field('purchasePrice').inputValue(),'125');
+  assert.equal(await field('advert_Status').inputValue(),'In_prep');
+  assert.equal(await field('purchaseClass').inputValue(),'');
+  assert.equal(await field('eligibilityConfirmed').isChecked(),false);
+  assert.equal(await field('purchaseInvoiceChecked').isChecked(),false);
+  assert.deepEqual(calls.filter(c=>c.method==='POST').map(c=>c.path),['/api/document-draft']);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();}
+});
+
