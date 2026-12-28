@@ -1915,19 +1915,16 @@ async function readStockDocument(req, env, json) {
   const size = Number(req.headers.get('Content-Length'));
   if (!size || size > limit) return json({error:'Choose a file up to 5 MiB.'},413);
   const {kind, file} = await req.json().catch(()=>null) || {};
-  const sale = kind === 'sale';
-  if ((!sale && kind !== 'purchase') || typeof file !== 'string' || file.length > limit ||
+  if(kind!=='purchase')return json({error:'Only purchase receipts and invoices are supported.'},400);
+  if (typeof file !== 'string' || file.length > limit ||
       !/^data:(application\/pdf;base64,JVBERi0|image\/jpeg;base64,\/9j\/|image\/png;base64,iVBORw0KGgo)[A-Za-z0-9+/]*={0,2}$/.test(file))
     return json({error:'Use PDF, JPEG or PNG.'},400);
-  const keys = ['registration','vin','warning',...(sale ?
-    ['buyerName','buyerAddress','saleDate','salePrice','salesInvoice','vatRecorded'] :
-    ['description','purchaseDate','supplierName','supplierAddress','purchaseInvoice','supplierStockNo',
-     'purchasePrice','purchaseVat','advert_Mileage','advert_MOT_Date','advert_Engine_size','vatWording','hammer','fees','grossTotal','vehicleLine','sellerSigned','buyerSigned','vinCorrection'])];
+  const keys = ['registration','vin','warning',
+    'description','purchaseDate','supplierName','supplierAddress','purchaseInvoice','supplierStockNo',
+     'purchasePrice','purchaseVat','advert_Mileage','advert_MOT_Date','advert_Engine_size','vatWording','hammer','fees','grossTotal','vehicleLine','sellerSigned','buyerSigned','vinCorrection'];
   const schema = {type:'object',additionalProperties:false,required:keys,
     properties:Object.fromEntries(keys.map(k=>[k,{type:'string'}]))};
-  const task = sale ?
-    'Read a final UK vehicle sales invoice. Use buyer details. Only explicit completed sale date and gross total including part exchange, never balance. Only explicit Zoho VAT for vatRecorded.' :
-    'Read a UK vehicle purchase invoice or private receipt. Use seller details. For a purchase receipt use its Date of Sale as purchaseDate. Extract signature dates separately as sellerSigned and buyerSigned in YYYY-MM-DD. Never substitute them for a missing purchase date. Set vinCorrection to yes if a VIN is crossed out, overwritten or corrected, even when the replacement is legible. Never use struck-out digits. Description is make/model/variant only. Mileage in miles as digits, engine in litres. Copy exact VAT wording. Copy vehicleLine verbatim including text after separators. Extract UK registration (two letters, two digits and three letters, or other UK formats) beside the model even without a label. Return purchaseInvoice identifier only. For ALL auctions extract hammer and combined billed gross fees. Copy the explicitly printed gross invoice total before deposits into grossTotal. purchasePrice is the full gross invoice amount including billed auction fees, never just hammer. Exclude conditional charges. Flag ambiguous fees.';
+  const task = 'If Project 55 Motors is the seller, return only a wrong document warning and leave all other fields blank. Read a UK vehicle purchase invoice or private receipt. Use seller details. For a purchase receipt use its Date of Sale as purchaseDate. Extract signature dates separately as sellerSigned and buyerSigned in YYYY-MM-DD. Never substitute them for a missing purchase date. Set vinCorrection to yes if a VIN is crossed out, overwritten or corrected, even when the replacement is legible. Never use struck-out digits. Description is make/model/variant only. Mileage in miles as digits, engine in litres. Copy exact VAT wording. Copy vehicleLine verbatim including text after separators. Extract UK registration (two letters, two digits and three letters, or other UK formats) beside the model even without a label. Return purchaseInvoice identifier only. For ALL auctions extract hammer and combined billed gross fees. Copy the explicitly printed gross invoice total before deposits into grossTotal. purchasePrice is the full gross invoice amount including billed auction fees, never just hammer. Exclude conditional charges. Flag ambiguous fees.';
   try {
     const response = await fetch('https://api.openai.com/v1/responses',{
       method:'POST',signal:AbortSignal.timeout(45000),
@@ -1948,7 +1945,7 @@ async function readStockDocument(req, env, json) {
       if (typeof v !== 'string' || v.length>500 || /[\u0000-\u0008\u202a-\u202e\u2066-\u2069]/.test(v)) throw Error();
       draft[key]=v.trim();
     }
-    if(!sale){
+    {
       draft.purchaseInvoice=draft.purchaseInvoice.replace(/^invoice\s+(?:(?:number|no\.?)\s+)?(?=\S)/i,'');
       const plates=draft.vehicleLine.toUpperCase().match(/\b[A-Z]{2}\d{2} ?[A-Z]{3}\b/g)||[];
       if(!draft.registration && plates.length===1)draft.registration=plates[0];
