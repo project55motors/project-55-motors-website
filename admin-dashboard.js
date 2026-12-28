@@ -1931,12 +1931,11 @@ function vatDraw(data={},isNew=false) {
  if(vatActive?.completed_at)vatForm.querySelectorAll('input,select,textarea').forEach(e=>e.disabled=true);
  const preview=document.createElement('div');preview.id='vatCalculationPreview';preview.className='vat-help';vatForm.appendChild(preview);vatPreview();
  if(!vatActive?.completed_at){
-   for(const kind of ['purchase','sale']){
-     const panel=vatForm.querySelector(kind==='sale'?'#vat-section-Sale':'#vat-section-Purchase');
-     if(!panel)continue;
+   const panel=vatForm.querySelector('#vat-section-Purchase');
+   if(panel){
      const button=document.createElement('button');
-     button.type='button';button.className='admin-btn';button.textContent=kind==='sale'?'Read sales invoice':'Read purchase receipt or invoice';
-     button.onclick=()=>documentAssistant(kind);
+     button.type='button';button.className='admin-btn';button.textContent='Read purchase receipt or invoice';
+     button.onclick=()=>documentAssistant('purchase');
      panel.querySelector('legend').after(button);
    }
  }
@@ -2289,8 +2288,7 @@ function checkDocument(kind, draft, current) {
     if (current[k] && draft[k] && documentKey(current[k]) !== documentKey(draft[k]))
       errors.push('Vehicle mismatch: '+k+'. Check the document.');
   }
-  if (kind==='sale' && !['registration','vin'].some(k=>current[k] && draft[k] &&
-      documentKey(current[k])===documentKey(draft[k]))) errors.push('No matching VIN or registration. Enter manually.');
+  if(kind!=='purchase')return ['Purchase documents only.'];
   if (kind==='purchase' && (draft.hammer || draft.fees || /British Car Auctions|\bBCA\b/i.test(draft.supplierName))) {
     const [hammer,fees,total]=[draft.hammer,draft.fees,draft.purchasePrice].map(documentPence);
     if ([hammer,fees,total].includes(null) || hammer+fees!==total)
@@ -2299,10 +2297,10 @@ function checkDocument(kind, draft, current) {
   return errors;
 }
 function documentAssistant(kind, adding=false) {
-  const sale=kind==='sale';
+  if(kind!=='purchase')return;
   const modal=document.createElement('dialog');
   modal.style.cssText='width:min(900px,94vw);box-sizing:border-box;max-height:90dvh;overflow:auto;background:#101b30;color:#eef5ff;border:1px solid #475974;border-radius:16px;padding:22px';
-  modal.innerHTML='<h2></h2><p>Upload one vehicle document to pre-fill the dashboard, or enter details manually.</p>'+
+  modal.innerHTML='<h2></h2><p>Upload a purchase receipt or invoice to fill in the vehicle and purchase details, or enter them manually.</p>'+
     '<p>PDF, JPEG or PNG · up to 5 MiB. Reading sends the entire file, including personal details, to the OpenAI API. Only send documents you are authorised to share. Keep the original separately.</p>'+
     '<input type="file" aria-label="Vehicle document" accept="application/pdf,image/jpeg,image/png" style="max-width:100%">'+
     '<p role="status"></p><div style="display:flex;gap:16px;flex-wrap:wrap"><div style="flex:1 1 280px;min-width:0"></div><div style="flex:1 1 280px;overflow-wrap:anywhere"></div></div>'+
@@ -2311,7 +2309,7 @@ function documentAssistant(kind, adding=false) {
   const [read,apply,manual]=modal.querySelectorAll('button');
   const file=modal.querySelector('input'), note=modal.querySelector('[role=status]');
   const [preview,review]=modal.querySelector('div').children;
-  modal.querySelector('h2').textContent=sale?'Sales invoice':'Purchase receipt or invoice';
+  modal.querySelector('h2').textContent='Purchase receipt or invoice';
   const field=k=>vatForm.elements.namedItem(k);
   const current=adding?{}:vatCollect();
   let url, choices=[];
@@ -2352,11 +2350,10 @@ function documentAssistant(kind, adding=false) {
       if(d.warning)line('AI warning: '+d.warning);
       if(d.vatWording)line('Check VAT wording: '+d.vatWording);
       if(d.hammer || d.fees)line('Hammer £'+d.hammer+' · Fees £'+d.fees);
-      if(sale)line('Vehicle: '+[d.registration,d.vin].join(' '));
-      const allowed=sale?['Sale']:['Vehicle','Purchase'];
+      const allowed=['Vehicle','Purchase'];
       const fields=vatFields.filter(([group,k,,type])=>allowed.includes(group) &&
         !['check','class','supplier'].includes(type) && !/Evidence|AdjustmentReason/.test(k));
-      if(!sale)for(const [group,k,label,type] of vatAdvertFields)
+      for(const [group,k,label,type] of vatAdvertFields)
         if(['Mileage','MOT_Date','Engine_size'].includes(k))fields.push([group,'advert_'+k,label,type]);
       for(const [,k,label,type] of fields){
         const value=d[k];
@@ -2390,12 +2387,12 @@ function documentAssistant(kind, adding=false) {
       const el=field(k);
       if(el && !el.disabled && !el.readOnly && !el.value.trim())el.value=value;
     }
-    for(const k of sale?['saleConfirmed']:['purchaseInvoiceChecked','eligibilityConfirmed']){
+    for(const k of ['purchaseInvoiceChecked','eligibilityConfirmed']){
       if(field(k))field(k).checked=false;
     }
     vatForm.dataset.imported='yes';
     vatDirty=true;vatPreview();vatDateLimits();
-    vatActivateSection(adding?'Vehicle':sale?'Sale':'Purchase',false);
+    vatActivateSection(adding?'Vehicle':'Purchase',false);
     vatStatus('Draft only. Check all tabs against the original, enter evidence and verify VAT treatment before approval.');
   };
   document.body.append(modal);modal.showModal();
