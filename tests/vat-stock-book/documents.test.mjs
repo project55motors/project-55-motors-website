@@ -15,8 +15,8 @@ async function exercise(){
  assert(!checkDocument('purchase',bca,{}).length);
  assert(checkDocument('purchase',{...bca,fees:'723.19'},{}).length);
  assert(checkDocument('sale',{},{}).length);
- assert(!checkDocument('sale',{registration:'XX11 AAA'},{registration:'xx11aaa'}).length);
- assert(checkDocument('sale',{vin:'1',registration:'A'},{vin:'2',registration:'A'}).length);
+ assert(!checkDocument('purchase',{registration:'XX11 AAA'},{registration:'xx11aaa'}).length);
+ assert(checkDocument('purchase',{vin:'1',registration:'A'},{vin:'2',registration:'A'}).length);
  assert(!checkDocument('purchase',{supplierName:'Private'},{}).length);
  for(const args of [[{vin:'abc'},[],[{VIN:'ABC'}]],[{salesInvoice:'123'},[{data:{salesInvoice:'123'}}],[]],[{purchaseInvoice:'123',supplierName:'BCA'},[{data:{purchaseInvoice:'123',supplierName:'bca'}}],[]]]){
    let blocked=false;try{checkImportedDuplicates(...args)}catch{blocked=true}assert(blocked);
@@ -33,6 +33,7 @@ async function exercise(){
  expected='alternate';
  assert((await readStockDocument(req,{DOCUMENT_IMPORT:'enabled',OPEN_API_KEY:'alternate'},json)).status===200);
  assert((await readStockDocument(req,{DOCUMENT_IMPORT:'enabled'},json)).status===503);
+ assert((await readStockDocument({...req,json:async()=>({kind:'sale',file:'data:application/pdf;base64,JVBERi0x'})},env,json)).status===400);
  assert(calls===3);
  var sample={purchaseInvoice:'INVOICE TEST-055',purchasePrice:'13800.00',hammer:'13800.00',fees:'723.20'};
  const read=async()=> (await readStockDocument(req,{...env,OPENAI_API_KEY:expected},json)).obj.draft;
