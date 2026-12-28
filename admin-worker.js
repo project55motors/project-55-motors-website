@@ -1922,12 +1922,12 @@ async function readStockDocument(req, env, json) {
   const keys = ['registration','vin','warning',...(sale ?
     ['buyerName','buyerAddress','saleDate','salePrice','salesInvoice','vatRecorded'] :
     ['description','purchaseDate','supplierName','supplierAddress','purchaseInvoice','supplierStockNo',
-     'purchasePrice','purchaseVat','advert_Mileage','advert_MOT_Date','advert_Engine_size','vatWording','hammer','fees','grossTotal','vehicleLine'])];
+     'purchasePrice','purchaseVat','advert_Mileage','advert_MOT_Date','advert_Engine_size','vatWording','hammer','fees','grossTotal','vehicleLine','sellerSigned','buyerSigned','vinCorrection'])];
   const schema = {type:'object',additionalProperties:false,required:keys,
     properties:Object.fromEntries(keys.map(k=>[k,{type:'string'}]))};
   const task = sale ?
     'Read a final UK vehicle sales invoice. Use buyer details. Only explicit completed sale date and gross total including part exchange, never balance. Only explicit Zoho VAT for vatRecorded.' :
-    'Read a UK vehicle purchase invoice or private receipt. Use seller details. Description is make/model/variant only. Mileage in miles as digits, engine in litres. Copy exact VAT wording. Copy vehicleLine verbatim including text after separators. Extract UK registration (two letters, two digits and three letters, or other UK formats) beside the model even without a label. Return purchaseInvoice identifier only. For ALL auctions extract hammer and combined billed gross fees. Copy the explicitly printed gross invoice total before deposits into grossTotal. purchasePrice is the full gross invoice amount including billed auction fees, never just hammer. Exclude conditional charges. Flag ambiguous fees.';
+    'Read a UK vehicle purchase invoice or private receipt. Use seller details. For a purchase receipt use its Date of Sale as purchaseDate. Extract signature dates separately as sellerSigned and buyerSigned in YYYY-MM-DD. Never substitute them for a missing purchase date. Set vinCorrection to yes if a VIN is crossed out, overwritten or corrected, even when the replacement is legible. Never use struck-out digits. Description is make/model/variant only. Mileage in miles as digits, engine in litres. Copy exact VAT wording. Copy vehicleLine verbatim including text after separators. Extract UK registration (two letters, two digits and three letters, or other UK formats) beside the model even without a label. Return purchaseInvoice identifier only. For ALL auctions extract hammer and combined billed gross fees. Copy the explicitly printed gross invoice total before deposits into grossTotal. purchasePrice is the full gross invoice amount including billed auction fees, never just hammer. Exclude conditional charges. Flag ambiguous fees.';
   try {
     const response = await fetch('https://api.openai.com/v1/responses',{
       method:'POST',signal:AbortSignal.timeout(45000),
@@ -1953,6 +1953,19 @@ async function readStockDocument(req, env, json) {
       const plates=draft.vehicleLine.toUpperCase().match(/\b[A-Z]{2}\d{2} ?[A-Z]{3}\b/g)||[];
       if(!draft.registration && plates.length===1)draft.registration=plates[0];
       const warn=msg=>{draft.warning=[draft.warning,msg].filter(Boolean).join(' ');};
+      const signed=[...new Set([draft.sellerSigned,draft.buyerSigned].filter(Boolean))];
+      if(signed.some(date=>date!==draft.purchaseDate)){
+        warn('Check the purchase date ('+(draft.purchaseDate||'missing')+') against signature dates ('+signed.join(', ')+'). Enter the verified date manually.');
+        draft.purchaseDate='';
+      }
+      if(draft.vinCorrection.toLowerCase()==='yes')warn('VIN correction detected. Verify against the V5C or vehicle before approval.');
+      if(draft.vin && !/^[A-HJ-NPR-Z0-9]{17}$/i.test(draft.vin)){
+        warn('Non-standard VIN. Verify manually.');
+        draft.vin='';
+      }
+      delete draft.sellerSigned;
+      delete draft.buyerSigned;
+      delete draft.vinCorrection;
       if(!draft.registration)warn('Verify registration manually.');
       if(draft.hammer || draft.fees || /\bBCA\b|British Car Auctions|auction/i.test(draft.supplierName)){
         const pennies=v=>/^\d{1,8}(?:\.\d{1,2})?$/.test(v)?Math.round(Number(v)*100):null;
