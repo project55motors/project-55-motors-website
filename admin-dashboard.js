@@ -675,7 +675,7 @@ adminTabs?.addEventListener("click", (e) => {
 
 refreshStockBtn?.addEventListener("click", () => loadStock());
 
-addCarBtn?.addEventListener("click", () => beginVatPurchase({Status:'In_prep'}));
+addCarBtn?.addEventListener("click", () => documentAssistant('purchase',true));
 
 refreshAnalyticsBtn?.addEventListener("click", () => loadAnalytics());
 exportAnalyticsBtn?.addEventListener("click", () => exportAnalyticsCsv());
@@ -1913,6 +1913,7 @@ const vatAdvertFields = [
 ];
 function vatAdvertCollect(){return Object.fromEntries(vatAdvertFields.map(([,k])=>[k,vatForm.elements.namedItem('advert_'+k)?.value??vatAdvert[k]??'']));}
 function vatDraw(data={},isNew=false) {
+ delete vatForm.dataset.imported;
  vatDialog.classList.toggle('vat-new',isNew);
  vatForm.innerHTML=['Vehicle','Purchase','Advert','Deposit','Sale'].filter(group=>!isNew||['Vehicle','Purchase','Advert'].includes(group)).map((g,i)=>`<fieldset id="vat-section-${g}" role="tabpanel" aria-labelledby="vat-tab-${g}"><legend><span>0${i+1}</span> ${g==='Sale'?'Sale stock-book check':g}</legend>${g==='Purchase'?'<p class="vat-help">Use the supplier invoice, not the auction listing. Enter eligible vehicle consideration; check auction fees against their invoice treatment. Exclude repair and preparation costs from the Margin Scheme purchase price. Retain the invoice copy for at least six years, and longer while unsold.</p>':''}${g==='Deposit'?'<p class="vat-help">A deposit reserves the vehicle; it does not complete the sale. Review its VAT tax point in Zoho when received.</p>':''}${g==='Sale'?'<p class="vat-help">Record the completed sale date, buyer, total consideration, Zoho invoice number and evidence reference. Invoices are managed in Zoho; this system checks the stock-book record. Use the agreed total, not the advertised price. Standard-rate UK transactions only. Other rates, imports, linked insurance and special cases need separate review.</p>':''}<div class="vat-grid">${g==='Advert'?vatAdvertFields.map(([,k,l,t])=>vatControl('advert_'+k,l,t,vatAdvert[k],false)).join(''):vatFields.filter(f=>f[0]===g).map(([,k,l,t,r])=>vatControl(k,l,t,data[k],r)).join('')}</div></fieldset>`).join('');
  document.getElementById('vatSections').innerHTML=['Vehicle','Purchase','Advert',...(!isNew?['Deposit','Sale']:[])].map(g=>`<button type="button" class="vat-section-link" id="vat-tab-${g}" role="tab" aria-controls="vat-section-${g}" data-section="${g}">${g}</button>`).join('');
@@ -1929,6 +1930,15 @@ function vatDraw(data={},isNew=false) {
  if(vatRecoveringSold)vatForm.elements.namedItem('advert_Status').disabled=true;
  if(vatActive?.completed_at)vatForm.querySelectorAll('input,select,textarea').forEach(e=>e.disabled=true);
  const preview=document.createElement('div');preview.id='vatCalculationPreview';preview.className='vat-help';vatForm.appendChild(preview);vatPreview();
+ if(!vatActive?.completed_at){
+   const panel=vatForm.querySelector('#vat-section-Purchase');
+   if(panel){
+     const button=document.createElement('button');
+     button.type='button';button.className='admin-btn';button.textContent='Read purchase receipt or invoice';
+     button.onclick=()=>documentAssistant('purchase');
+     panel.querySelector('legend').after(button);
+   }
+ }
  vatActivateSection(vatSection,false);vatDateLimits();
  vatDirty=false;
 }
@@ -1974,6 +1984,14 @@ async function vatCommit(complete=false,reserve=false) {
   const data=vatCollect();
   const vehicle={...vatAdvertCollect(),Make_Model:data.description,Registration:data.registration,VIN:data.vin};
   if(vatRecoveringSold)vehicle.Status='Sold';
+  if(vatForm.dataset.imported){
+    const original=JSON.stringify([data,vatAdvertCollect()]);
+    const records=(await vatRequest('stock')).records;
+    if(!vatDialog.open || original!==JSON.stringify([vatCollect(),vatAdvertCollect()]))throw Error('Form changed. Review and retry.');
+    checkImportedDuplicates(data,records,lastCars,vatActive?.car_id);
+    const summary=vatFields.filter(([,k])=>data[k]).map(([,k,label])=>label+' · '+data[k]);
+    if(!confirm(['Approve saving these details after checking the original documents?',...summary].join('\n')))return;
+  }
   if(complete&&!confirm(vatRecoveringSold?'Complete the accounting recovery using the original purchase records and verified Zoho sales invoice? The vehicle stays Sold and the stock-book record will be locked.':'Check this completed sale against its Zoho invoice and mark Sold? The stock-book record will be locked. No invoice will be created.'))return;
   let out;
   if(vatNewFields){
@@ -2244,3 +2262,138 @@ vatForm?.addEventListener('focusout',e=>{
  if(message){el.setAttribute('aria-invalid','true');const hint=vatForm.querySelector(`[data-error="${el.name}"]`);if(hint)hint.textContent=message;}
  vatSectionErrors();vatPreview();
 });
+function checkImportedDuplicates(data, records, cars, id) {
+  const same=(a,b)=>!!documentKey(a)&&documentKey(a)===documentKey(b);
+  if (!id && cars.some(c=>same(data.vin,c.VIN)||same(data.registration,c.Registration)))
+    throw Error('Vehicle already in stock history. Check Accounts on the existing vehicle before continuing.');
+  for(const row of records){
+    if(id && row.car_id===id)continue;
+    const other=row.data;
+    if(!other)throw Error('Unable to check stock book.');
+    if(same(data.salesInvoice,other.salesInvoice) ||
+       (same(data.purchaseInvoice,other.purchaseInvoice)&&same(data.supplierName,other.supplierName)))
+      throw Error('Invoice already in stock book. Review the existing entry.');
+  }
+}
+
+function documentKey(value) {
+  return String(value || '').toUpperCase().replace(/\s/g,'');
+}
+function documentPence(value) {
+  return /^\d{1,8}(\.\d{1,2})?$/.test(value) ? Math.round(Number(value)*100) : null;
+}
+function checkDocument(kind, draft, current) {
+  const errors = [];
+  for (const k of ['registration','vin']) {
+    if (current[k] && draft[k] && documentKey(current[k]) !== documentKey(draft[k]))
+      errors.push('Vehicle mismatch: '+k+'. Check the document.');
+  }
+  if(kind!=='purchase')return ['Purchase documents only.'];
+  if (kind==='purchase' && (draft.hammer || draft.fees || /British Car Auctions|\bBCA\b/i.test(draft.supplierName))) {
+    const [hammer,fees,total]=[draft.hammer,draft.fees,draft.purchasePrice].map(documentPence);
+    if ([hammer,fees,total].includes(null) || hammer+fees!==total)
+      errors.push('Check hammer, fees and total manually. The figures are incomplete or do not balance.');
+  }
+  return errors;
+}
+function documentAssistant(kind, adding=false) {
+  if(kind!=='purchase')return;
+  const modal=document.createElement('dialog');
+  modal.style.cssText='width:min(900px,94vw);box-sizing:border-box;max-height:90dvh;overflow:auto;background:#101b30;color:#eef5ff;border:1px solid #475974;border-radius:16px;padding:22px';
+  modal.innerHTML='<h2></h2><p>Upload a purchase receipt or invoice to fill in the vehicle and purchase details, or enter them manually.</p>'+
+    '<p>PDF, JPEG or PNG · up to 5 MiB. Reading sends the entire file, including personal details, to the OpenAI API. Only send documents you are authorised to share. Keep the original separately.</p>'+
+    '<input type="file" aria-label="Vehicle document" accept="application/pdf,image/jpeg,image/png" style="max-width:100%">'+
+    '<p role="status"></p><div style="display:flex;gap:16px;flex-wrap:wrap"><div style="flex:1 1 280px;min-width:0"></div><div style="flex:1 1 280px;overflow-wrap:anywhere"></div></div>'+
+    '<footer style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px"><button class="admin-btn primary">Send to OpenAI & read</button><button class="admin-btn primary" hidden>Fill selected fields</button><button class="admin-btn">Enter manually</button></footer>';
+  const close=document.createElement('button');close.className='admin-btn';close.textContent='Cancel';close.onclick=()=>modal.close();modal.querySelector('footer').append(close);
+  const [read,apply,manual]=modal.querySelectorAll('button');
+  const file=modal.querySelector('input'), note=modal.querySelector('[role=status]');
+  const [preview,review]=modal.querySelector('div').children;
+  modal.querySelector('h2').textContent='Purchase receipt or invoice';
+  const field=k=>vatForm.elements.namedItem(k);
+  const current=adding?{}:vatCollect();
+  let url, choices=[];
+  const cancel=new AbortController();
+  modal.onclose=()=>{cancel.abort();if(url)URL.revokeObjectURL(url);modal.remove();};
+  manual.onclick=()=>{modal.close();if(adding)beginVatPurchase({Status:'In_prep'});};
+  file.onchange=()=>{
+    if(url)URL.revokeObjectURL(url);
+    review.replaceChildren();preview.replaceChildren();apply.hidden=true;read.disabled=true;
+    const f=file.files[0];
+    if(!f || !f.size || f.size>5242880 || !['application/pdf','image/jpeg','image/png'].includes(f.type)){
+      note.textContent='Choose a PDF, JPEG or PNG up to 5 MiB.';return;
+    }
+    url=URL.createObjectURL(f);
+    const pdf=f.type==='application/pdf';
+    const view=document.createElement(pdf?'iframe':'img');
+    if(pdf)view.setAttribute('sandbox','');
+    view.src=url;view.title='Original document';view.style.cssText='width:100%;height:48vh;object-fit:contain;border:0';
+    const link=document.createElement('a');
+    link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open original separately';link.style.color='#95ccff';
+    preview.append(view,link);read.disabled=false;note.textContent='Check that the original is legible before sending.';
+  };
+  read.disabled=true;
+  read.onclick=async()=>{
+    file.disabled=read.disabled=true;apply.hidden=true;choices=[];review.replaceChildren();
+    note.textContent='Reading document…';
+    try {
+      const encoded=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();reader.onload=()=>resolve(reader.result);
+        reader.onerror=()=>reject(Error('File unavailable.'));reader.readAsDataURL(file.files[0]);
+      });
+      const r=await fetch('/api/document-draft',{method:'POST',credentials:'same-origin',signal:cancel.signal,
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,file:encoded})});
+      const out=await r.json();
+      if(!r.ok || !out.draft)throw Error(out.error||'Reading unavailable. Use manual entry.');
+      const d=out.draft, errors=checkDocument(kind,d,current);
+      const line=text=>{const p=document.createElement('p');p.textContent=text;review.append(p);};
+      if(d.warning)line('AI warning: '+d.warning);
+      if(d.vatWording)line('Check VAT wording: '+d.vatWording);
+      if(d.hammer || d.fees)line('Hammer £'+d.hammer+' · Fees £'+d.fees);
+      const allowed=['Vehicle','Purchase'];
+      const fields=vatFields.filter(([group,k,,type])=>allowed.includes(group) &&
+        !['check','class','supplier'].includes(type) && !/Evidence|AdjustmentReason/.test(k));
+      for(const [group,k,label,type] of vatAdvertFields)
+        if(['Mileage','MOT_Date','Engine_size'].includes(k))fields.push([group,'advert_'+k,label,type]);
+      for(const [,k,label,type] of fields){
+        const value=d[k];
+        if(!value)continue;
+        const el=adding?null:field(k);
+        if(!adding && (!el || el.disabled || el.readOnly || el.value.trim())){
+          line(label+' · '+value+' (existing field kept)');continue;
+        }
+        if((type==='money' && documentPence(value)===null) ||
+           (type==='date' && (!/^\d{4}-\d\d-\d\d$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0,10)!==value)) ||
+           (k==='advert_Mileage' && !/^\d{1,7}$/.test(value)) ||
+           (k==='advert_Engine_size' && !/^\d{1,2}(\.\d{1,3})?$/.test(value))){
+          line(label+' · check manually: '+value);continue;
+        }
+        const row=document.createElement('label'), box=document.createElement('input');
+        row.style.cssText='display:block;padding:10px 0;border-bottom:1px solid #34445d;white-space:pre-wrap';
+        box.type='checkbox';box.checked=true;
+        row.append(box,' '+label+' · '+value);review.append(row);choices.push({box,k,value});
+      }
+      note.textContent=errors.join(' ') || (choices.length?'Compare each value with the original. Untick uncertain items. Nothing has been saved.':'No empty fields to fill. Check the original and continue manually.');
+      apply.hidden=!!errors.length||!choices.length;
+    } catch(e){note.textContent=e.message;}
+    finally{file.disabled=read.disabled=false;}
+  };
+  apply.onclick=()=>{
+    const chosen=choices.filter(c=>c.box.checked);
+    if(!chosen.length)return;
+    modal.close();
+    if(adding)beginVatPurchase({Status:'In_prep'});
+    for(const {k,value} of chosen){
+      const el=field(k);
+      if(el && !el.disabled && !el.readOnly && !el.value.trim())el.value=value;
+    }
+    for(const k of ['purchaseInvoiceChecked','eligibilityConfirmed']){
+      if(field(k))field(k).checked=false;
+    }
+    vatForm.dataset.imported='yes';
+    vatDirty=true;vatPreview();vatDateLimits();
+    vatActivateSection(adding?'Vehicle':'Purchase',false);
+    vatStatus('Draft only. Check all tabs against the original, enter evidence and verify VAT treatment before approval.');
+  };
+  document.body.append(modal);modal.showModal();
+}

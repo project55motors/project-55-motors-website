@@ -39,7 +39,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
 
 class Element {
   constructor() {
-    this.children = [];
+    this.dataset = {}; this.children = [];
     this.events = {};
     this.attributes = {};
     this.textContent = '';
@@ -199,6 +199,7 @@ test('recovery form lets staff fill a missing VIN and locks actual identity and 
   const form = new Element();
   form.elements = { namedItem: key => fields[key] };
   form.querySelectorAll = () => Object.values(fields);
+  form.querySelector = () => null;
   const ctx = context(['vatDraw'], {
     document, vatForm: form, vatDialog: new Element(),
     vatActive: { stock_no: null, data: { description: 'Synthetic test car', registration: 'TEST-001', vin: '' } },
@@ -224,7 +225,7 @@ test('sale validation failure after enrollment preserves typed facts and retry u
   const requests = [];
   const errors = [];
   const ctx = context(['vatCommit'], {
-    document, vatDialog: { querySelectorAll: () => buttons }, vatForm: { elements: { namedItem: key => fields[key] } },
+    document, vatDialog: { querySelectorAll: () => buttons }, vatForm: { dataset: {}, elements: { namedItem: key => fields[key] } },
     vatActive: { car_id: 'recOld', stock_no: null, revision: null }, vatRecoveringSold: true, vatNewFields: null, vatDirty: true,
     vatCollect: () => typed, vatAdvertCollect: () => ({ Status: 'Available', Price: 12000 }), confirm: () => true,
     vatDraw: () => assert.fail('A failed completion must not replace the form'),
@@ -499,3 +500,4 @@ test('Reserved opens Deposit with pending edits and defers the status change', a
   assert.equal(fields.Price, 9999);
   assert.equal(fields.Status, undefined);
 });
+
