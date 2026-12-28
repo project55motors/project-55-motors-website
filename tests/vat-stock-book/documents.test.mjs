@@ -34,12 +34,22 @@ async function exercise(){
  assert((await readStockDocument(req,{DOCUMENT_IMPORT:'enabled',OPEN_API_KEY:'alternate'},json)).status===200);
  assert((await readStockDocument(req,{DOCUMENT_IMPORT:'enabled'},json)).status===503);
  assert(calls===3);
+ var sample={purchaseInvoice:'INVOICE TEST-055',purchasePrice:'13800.00',hammer:'13800.00',fees:'723.20'};
+ const read=async()=> (await readStockDocument(req,{...env,OPENAI_API_KEY:expected},json)).obj.draft;
+ const missing=await read();
+ assert(!missing.purchasePrice && !missing.registration && missing.warning);
+ Object.assign(sample,{grossTotal:'14523.20',vehicleLine:'Toyota Yaris 1.8 GRMN | MY06 ALL'});
+ const corrected=await read();
+ assert(corrected.registration==='MY06 ALL' && corrected.purchaseInvoice==='TEST-055' && corrected.purchasePrice==='14523.20');
+ sample.grossTotal='14523.21';
+ assert(!(await read()).purchasePrice);
  async function fakeFetch(url,options){
    calls++;
    assert(options.headers.Authorization==='Bearer '+expected);
    const payload=JSON.parse(options.body);
    assert(payload.store===false && !payload.text.format.schema.required.includes('eligibilityConfirmed'));
    const draft=Object.fromEntries(payload.text.format.schema.required.map(k=>[k,'']));
+   Object.assign(draft,sample);
    return {ok:true,json:async()=>({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(draft)}]}]})};
  }
 }
