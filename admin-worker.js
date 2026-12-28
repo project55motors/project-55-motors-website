@@ -1922,12 +1922,12 @@ async function readStockDocument(req, env, json) {
   const keys = ['registration','vin','warning',...(sale ?
     ['buyerName','buyerAddress','saleDate','salePrice','salesInvoice','vatRecorded'] :
     ['description','purchaseDate','supplierName','supplierAddress','purchaseInvoice','supplierStockNo',
-     'purchasePrice','purchaseVat','advert_Mileage','advert_MOT_Date','advert_Engine_size','vatWording','hammer','fees'])];
+     'purchasePrice','purchaseVat','advert_Mileage','advert_MOT_Date','advert_Engine_size','vatWording','hammer','fees','grossTotal','vehicleLine'])];
   const schema = {type:'object',additionalProperties:false,required:keys,
     properties:Object.fromEntries(keys.map(k=>[k,{type:'string'}]))};
   const task = sale ?
     'Read a final UK vehicle sales invoice. Use buyer details. Only explicit completed sale date and gross total including part exchange, never balance. Only explicit Zoho VAT for vatRecorded.' :
-    'Read a UK vehicle purchase invoice or private receipt. Use seller details. Description is make/model/variant only. Mileage in miles as digits, engine in litres. Copy exact VAT wording. For BCA extract hammer and combined billed gross fees plus full invoice gross total. Exclude conditional charges. Flag ambiguous fees.';
+    'Read a UK vehicle purchase invoice or private receipt. Use seller details. Description is make/model/variant only. Mileage in miles as digits, engine in litres. Copy exact VAT wording. Copy vehicleLine verbatim including text after separators. Extract UK registration (two letters, two digits and three letters, or other UK formats) beside the model even without a label. Return purchaseInvoice identifier only. For ALL auctions extract hammer and combined billed gross fees. Copy the explicitly printed gross invoice total before deposits into grossTotal. purchasePrice is the full gross invoice amount including billed auction fees, never just hammer. Exclude conditional charges. Flag ambiguous fees.';
   try {
     const response = await fetch('https://api.openai.com/v1/responses',{
       method:'POST',signal:AbortSignal.timeout(45000),
@@ -1947,6 +1947,25 @@ async function readStockDocument(req, env, json) {
       const v = values[key];
       if (typeof v !== 'string' || v.length>500 || /[\u0000-\u0008\u202a-\u202e\u2066-\u2069]/.test(v)) throw Error();
       draft[key]=v.trim();
+    }
+    if(!sale){
+      draft.purchaseInvoice=draft.purchaseInvoice.replace(/^invoice\s+(?:(?:number|no\.?)\s+)?(?=\S)/i,'');
+      const plates=draft.vehicleLine.toUpperCase().match(/\b[A-Z]{2}\d{2} ?[A-Z]{3}\b/g)||[];
+      if(!draft.registration && plates.length===1)draft.registration=plates[0];
+      const warn=msg=>{draft.warning=[draft.warning,msg].filter(Boolean).join(' ');};
+      if(!draft.registration)warn('Verify registration manually.');
+      if(draft.hammer || draft.fees || /\bBCA\b|British Car Auctions|auction/i.test(draft.supplierName)){
+        const pennies=v=>/^\d{1,8}(?:\.\d{1,2})?$/.test(v)?Math.round(Number(v)*100):null;
+        const [hammer,fees,total]=[draft.hammer,draft.fees,draft.grossTotal].map(pennies);
+        if(hammer>0 && fees!==null && total===hammer+fees){
+          draft.purchasePrice=(total/100).toFixed(2);
+        }else{
+          draft.purchasePrice='';
+          warn('Auction amount withheld. Verify the printed gross total, hammer and fees manually.');
+        }
+      }
+      delete draft.vehicleLine;
+      delete draft.grossTotal;
     }
     return json({draft});
   } catch { return json({error:'Could not read this document. Try a clearer copy or enter manually.'},502); }
