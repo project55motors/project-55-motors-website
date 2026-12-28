@@ -43,6 +43,12 @@ async function exercise(){
  assert(corrected.registration==='MY06 ALL' && corrected.purchaseInvoice==='TEST-055' && corrected.purchasePrice==='14523.20');
  sample.grossTotal='14523.21';
  assert(!(await read()).purchasePrice);
+ sample={purchasePrice:'5750',registration:'AB12 CDE',purchaseDate:'2026-10-22',sellerSigned:'2026-10-31',buyerSigned:'2026-10-31',vinCorrection:'yes',vin:'ABC12345678901234'};
+ const receipt=await read();
+ assert(!receipt.purchaseDate && receipt.warning.includes('2026-10-31') && receipt.warning.includes('VIN correction'));
+ assert(receipt.purchasePrice==='5750' && !receipt.purchaseInvoice && !receipt.purchaseVat);
+ sample.purchaseDate='2026-10-31';
+ assert((await read()).purchaseDate==='2026-10-31');
  async function fakeFetch(url,options){
    calls++;
    assert(options.headers.Authorization==='Bearer '+expected);
