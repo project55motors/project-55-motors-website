@@ -2327,6 +2327,10 @@ function documentAssistant(kind, adding=false) {
   const close=document.createElement('button');close.className='admin-btn';close.textContent='Cancel';close.onclick=()=>modal.close();modal.querySelector('footer').append(close);
   const [read,apply,manual]=modal.querySelectorAll('button');
   const file=modal.querySelector('input'), note=modal.querySelector('[role=status]');
+  const footer=modal.querySelector('footer');
+  footer.style.cssText='position:sticky;bottom:-22px;background:#101b30;padding:12px 0;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #475974;z-index:2';
+  note.style.cssText='width:100%;margin:0;font-size:14px;line-height:1.4';
+  footer.prepend(note);
   const [preview,review]=modal.querySelector('div').children;
   modal.querySelector('h2').textContent='Purchase receipt or invoice';
   const field=k=>vatForm.elements.namedItem(k);
@@ -2341,6 +2345,7 @@ function documentAssistant(kind, adding=false) {
   manual.onclick=()=>{modal.close();if(adding)beginVatPurchase({Status:'In_prep'});};
   file.onchange=()=>{
     if(url)URL.revokeObjectURL(url);
+    read.hidden=false;review.oninput=null;
     review.replaceChildren();preview.replaceChildren();apply.hidden=true;read.disabled=true;
     const f=file.files[0];
     if(!f || !f.size || f.size>5242880 || !['application/pdf','image/jpeg','image/png'].includes(f.type)){
@@ -2368,14 +2373,49 @@ function documentAssistant(kind, adding=false) {
         headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,file:encoded})});
       const out=await r.json();
       if(!r.ok || !out.draft)throw Error(out.error||'Reading unavailable. Use manual entry.');
-      const d=out.draft, errors=checkDocument(kind,d,current);
-      const line=text=>{const p=document.createElement('p');p.textContent=text;review.append(p);};
+      const raw=out.draft, d={...raw};
+      const bca=/\bBCA\b|British Car Auctions/i.test(d.supplierName||'');
+      const line=text=>{const p=document.createElement('p');p.textContent=text;review.append(p);return p;};
+      const same=(a,b)=>!!documentKey(a)&&documentKey(a)===documentKey(b);
+      const item=bca && (d.vehicleLine||'').trim().match(/^([A-Z0-9]{4,12}\/[A-Z0-9]{3,12})\s+([A-Z]{2}\d{2}\s?[A-Z]{3})\b/i);
+      if(bca){
+        if(d.vehicleLine)line('Item line read by AI · '+d.vehicleLine);
+        if(item && (!d.registration || same(d.registration,item[1].split('/')[0]))){
+          line('Registration read as '+(d.registration||'missing')+'. The item line suggests '+item[2]+'. Check against the invoice.');
+          d.registration=item[2];
+        }
+        line('Check the supplier reference against the vehicle item line. Exclude the buyer account. Scanned: '+(raw.supplierStockNo||'—'));
+        d.supplierStockNo=item?item[1]:'';
+      }
+      if(d.warning)line('Check against original · '+d.warning);
+      if(d.vatWording)line('Check VAT wording · '+d.vatWording);
+      const identity=item && raw.registration && !same(raw.registration,d.registration)?raw:d;
+      const errors=checkDocument(kind,identity,current);
+      const vinMatches=same(current.vin,d.vin)&&/^[A-HJ-NPR-Z0-9]{17}$/i.test(documentKey(current.vin));
+      const conflict=current.registration && identity.registration && !same(current.registration,identity.registration);
+      const correction=conflict && vinMatches;
+      if(correction){
+        const index=errors.findIndex(s=>s.startsWith('Vehicle mismatch: registration'));
+        if(index>=0)errors.splice(index,1);
+      }
       if(!adding && (current.registration || current.vin) &&
-          !['registration','vin'].some(k=>current[k] && d[k] && documentKey(current[k])===documentKey(d[k])) && !errors.length)
-        errors.push('No matching registration or VIN found. Check the document and enter the details manually.');
-      if(d.warning)line('AI warning: '+d.warning);
-      if(d.vatWording)line('Check VAT wording: '+d.vatWording);
-      if(d.hammer || d.fees)line('Hammer £'+d.hammer+' · Fees £'+d.fees);
+          !['registration','vin'].some(k=>same(current[k],d[k])) && !errors.length)
+        errors.push('No matching registration or VIN. Check the vehicle and invoice.');
+      if(d.hammer || d.fees)line('Hammer £'+(d.hammer||'—')+' + fees £'+(d.fees||'—')+' · Gross £'+(d.purchasePrice||'withheld'));
+      function editor(title,value){
+        const label=document.createElement('label'), input=document.createElement('input');
+        label.textContent=title;input.value=value||'';
+        input.style.cssText='display:block;width:100%;box-sizing:border-box;background:#091327;color:white;border:1px solid #7194bc;border-radius:7px;padding:9px;font-size:16px;margin:6px 0';
+        label.append(input);review.append(label);return input;
+      }
+      let corrected,verified;
+      if(correction){
+        line('VIN matches. The scanned registration differs. Check both identifiers on the original. The saved registration will stay unchanged.');
+        corrected=editor('Type the registration printed on the invoice','');
+        const label=document.createElement('label');
+        verified=document.createElement('input');verified.type='checkbox';
+        label.append(verified,' I checked both the registration and VIN against the invoice.');review.append(label);
+      }
       const allowed=['Vehicle','Purchase'];
       const fields=vatFields.filter(([group,k,,type])=>allowed.includes(group) &&
         !['check','class','supplier'].includes(type) && !/Evidence|AdjustmentReason/.test(k));
@@ -2383,10 +2423,15 @@ function documentAssistant(kind, adding=false) {
         if(['Mileage','MOT_Date','Engine_size'].includes(k))fields.push([group,'advert_'+k,label,type]);
       for(const [,k,label,type] of fields){
         const value=d[k];
-        if(!value)continue;
+        const stock=bca && k==='supplierStockNo';
+        if(!value && !stock)continue;
         const el=adding?null:field(k);
         if(!adding && (!el || el.disabled || el.readOnly || el.value.trim())){
-          line(label+' · '+value+' (existing field kept)');continue;
+          const saved=el?.value||'—';
+          const row=line(label+' · Keeping '+saved+'\nInvoice suggestion · '+(value||'—'));
+          row.style.whiteSpace='pre-wrap';
+          if(k==='registration'||k==='vin')row.style.color=same(saved,value)?'#8ce4c0':'#ffd68b';
+          continue;
         }
         if((type==='money' && documentPence(value)===null) ||
            (type==='date' && (!/^\d{4}-\d\d-\d\d$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0,10)!==value)) ||
@@ -2396,15 +2441,31 @@ function documentAssistant(kind, adding=false) {
         }
         const row=document.createElement('label'), box=document.createElement('input');
         row.style.cssText='display:block;padding:10px 0;border-bottom:1px solid #34445d;white-space:pre-wrap';
-        box.type='checkbox';box.checked=true;
-        row.append(box,' '+label+' · '+value);review.append(row);choices.push({box,k,value});
+        box.type='checkbox';box.checked=!stock;
+        row.append(box,' '+label+' · '+(value||'verify manually'));review.append(row);
+        const edit=stock||k==='registration'||k==='purchaseInvoice'||k==='description'?editor('Proposed '+label,value):null;
+        if(stock)line('Tick only after checking this reference. Otherwise leave it for manual entry.');
+        choices.push({box,k,get value(){return edit?edit.value.trim():value;}});
       }
-      note.textContent=errors.join(' ') || (choices.length?'Compare each value with the original. Untick uncertain items. Nothing has been saved.':'No empty fields to fill. Check the original and continue manually.');
-      apply.hidden=!!errors.length||!choices.length;
+      const refresh=()=>{
+        const selected=choices.filter(c=>c.box.checked);
+        const reason=errors.join(' ') ||
+          (correction && (!same(corrected.value,current.registration)||!verified.checked)?'Registration differs. Verify the original above to continue.':'') ||
+          (!choices.length?'No empty fields available. Return to the form for manual review.':'') ||
+          (!selected.length?'Select at least one field.':'') ||
+          (selected.some(c=>!c.value)?'Complete or untick empty selections.':'');
+        apply.disabled=!!reason;
+        note.textContent='Nothing saved. '+(reason||selected.length+' selected. Fill the draft, then review and approve in Accounts.');
+        note.style.color=reason?'#ffdb95':'#b5f5df';
+      };
+      review.oninput=refresh;
+      apply.hidden=false;read.hidden=true;refresh();
+      modal.scrollTop=0;
     } catch(e){note.textContent=e.message;}
     finally{file.disabled=read.disabled=false;}
   };
   apply.onclick=()=>{
+    review.oninput?.();if(apply.disabled)return;
     const chosen=choices.filter(c=>c.box.checked);
     if(!chosen.length)return;
     modal.close();
@@ -2419,7 +2480,7 @@ function documentAssistant(kind, adding=false) {
     vatForm.dataset.imported='yes';
     vatDirty=true;vatPreview();vatDateLimits();
     vatActivateSection(adding?'Vehicle':'Purchase',false);
-    vatStatus('Draft only. Check all tabs against the original, enter evidence and verify VAT treatment before approval.');
+    vatStatus('Nothing saved yet. Review Vehicle, Purchase and Advert, check the evidence and VAT treatment, then choose “'+document.getElementById('vatSave').textContent+'” and confirm.');
   };
   document.body.append(modal);modal.showModal();
 }
