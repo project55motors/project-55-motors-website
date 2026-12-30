@@ -1094,6 +1094,7 @@ function renderStockTable() {
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="admin-btn tiny primary" onclick="save('${c.id}', this)">Save</button>
           <button class="admin-btn tiny ghost" onclick="openVat('${c.id}')">Accounts</button>
+          ${normaliseStatus(c.Status)==='Sold'?'':`<button type="button" class="admin-btn tiny ghost" onclick="scanStockPurchase('${c.id}',this)">Scan document</button>`}
 	  <button class="admin-btn tiny ghost" onclick="generateAI('${c.id}', this)">AI</button>
 	  <button class="admin-btn tiny ghost" onclick="openPdi('${c.id}')">PDI</button>
 	  <button class="admin-btn tiny ghost" onclick="markSold('${c.id}', this)">Mark sold</button>
@@ -1953,10 +1954,27 @@ function vatErrors(e){
  vatStatus(e.fields?`Please complete ${Object.keys(e.fields).length} highlighted detail${Object.keys(e.fields).length===1?'':'s'}. Your other entries are preserved.`:e.message,true);vatSectionErrors();first?.focus();
 }
 function vatShow(title){document.getElementById('vatTitle').textContent=title;vatDialog.showModal();vatForm.querySelector('fieldset:not([hidden]) input:not(:disabled),fieldset:not([hidden]) select:not(:disabled),fieldset:not([hidden]) textarea:not(:disabled)')?.focus();}
-async function openVat(id, pendingFields = {}, section = 'Vehicle') {
+async function scanStockPurchase(id,button){
+ const row=button.closest('tr');
+ if(row.dataset.unsavedPurchaseEdits){
+   alert('Save your stock row edits before scanning so the purchase form uses your latest details.');
+   return;
+ }
+ button.disabled=true;
+ try {await openVat(id,{},'Purchase',true);}
+ finally {button.disabled=false;}
+}
+document.getElementById('stockTable')?.addEventListener('input',event=>{
+ const row=event.target.closest('tr[data-id]');
+ if(row)row.dataset.unsavedPurchaseEdits='1';
+});
+async function openVat(id, pendingFields = {}, section = 'Vehicle', scan=false) {
  try {
   const j=await vatRequest('car/'+id);
   const current={...(lastCars.find(c=>c.id===id)||{}),...(j.vehicle||{})};
+  if(scan && (j.record?.completed_at || j.historicalReview?.active || normaliseStatus(current.Status)==='Sold')){
+    alert('This vehicle is closed or sold. Use Accounts to review it.');return;
+  }
   if(j.historicalReview?.active){await openHistoricalReview(id,j);return;}
   vatSection=section;
   vatActive=j.record||{car_id:id,stock_no:null,revision:null,completed_at:null,data:{description:current.Make_Model||'',registration:current.Registration||'',vin:current.VIN||''}};
@@ -1969,6 +1987,7 @@ async function openVat(id, pendingFields = {}, section = 'Vehicle') {
   else if(vatAdvert.Status==='Sold'&&!vatActive.completed_at)vatAdvert.Status=current.Status||'';
   vatDraw(vatActive.data);
   vatShow(vatActive.stock_no==null?`Record purchase · ${vatActive.data.description}`:`Stock ${String(vatActive.stock_no).padStart(6,'0')} · ${vatActive.data.description}`);
+  if(scan)documentAssistant('purchase');
   vatStatus(vatActive.completed_at?`Stock-book entry completed · Zoho invoice ${vatActive.snapshot.salesInvoice}. ${vatActive.synced?'Website status synchronised.':'Website status sync pending — use Retry website sync.'}`:vatRecoveringSold?'Already Sold: verify the actual sale date against the invoice. For sales on or after 1 November 2026, record the original purchase and completed sale details. Earlier sales need separate historical review. Unknown facts stay blank; saving a purchase does not change the Sold status.':section==='Deposit'?(vatActive.stock_no==null?'Complete the original purchase details and deposit fields, then choose Record deposit & reserve.':'Enter the deposit date, amount and payment reference, then choose Record deposit & reserve.'):vatActive.stock_no==null?'This vehicle needs its original purchase details, even if acquired before the VAT upgrade. Enter verified invoice information; no accounting dates or prices have been assumed. Complete the sale check before marking Sold.':'Purchase recorded. Add sale details when ready; required fields are checked again before completion.');
  }catch(e){alert(e.message);}
 }
@@ -2312,6 +2331,10 @@ function documentAssistant(kind, adding=false) {
   modal.querySelector('h2').textContent='Purchase receipt or invoice';
   const field=k=>vatForm.elements.namedItem(k);
   const current=adding?{}:vatCollect();
+  if(!adding){
+    modal.querySelector('h2').textContent='Scan document · '+(current.registration||current.description||'Purchase');
+    modal.querySelector('p').textContent='Select a purchase receipt or invoice. Only empty fields can be filled. Review your changes before saving.';
+  }
   let url, choices=[];
   const cancel=new AbortController();
   modal.onclose=()=>{cancel.abort();if(url)URL.revokeObjectURL(url);modal.remove();};
@@ -2347,6 +2370,9 @@ function documentAssistant(kind, adding=false) {
       if(!r.ok || !out.draft)throw Error(out.error||'Reading unavailable. Use manual entry.');
       const d=out.draft, errors=checkDocument(kind,d,current);
       const line=text=>{const p=document.createElement('p');p.textContent=text;review.append(p);};
+      if(!adding && (current.registration || current.vin) &&
+          !['registration','vin'].some(k=>current[k] && d[k] && documentKey(current[k])===documentKey(d[k])) && !errors.length)
+        errors.push('No matching registration or VIN found. Check the document and enter the details manually.');
       if(d.warning)line('AI warning: '+d.warning);
       if(d.vatWording)line('Check VAT wording: '+d.vatWording);
       if(d.hammer || d.fees)line('Hammer £'+d.hammer+' · Fees £'+d.fees);
