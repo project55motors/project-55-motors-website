@@ -283,3 +283,34 @@ test('Scan document on an existing stock row preserves manual data and requires 
   assert.deepEqual(errors,[]);
  }finally{await browser.close()}
 });
+
+test('BCA review requires verified registration and matching VIN before draft transfer',{skip:!enabled},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ try{
+  const vin='ABC12345678901234';
+  const {page,calls,errors}=await setup(browser,{api:({path})=>{
+   if(path==='/api/vat/car/recOld')return {body:{vehicle:{...cars[0],vin,VIN:vin,Registration:'AB12 CDE'},record:null}};
+   if(path==='/api/document-draft')return {body:{draft:{registration:'PR9L5J',vin,hammer:'100',fees:'25',purchasePrice:'125',supplierName:'BCA',supplierStockNo:'ACCOUNT/TEST',vehicleLine:'PR9L5J/U048PR AB12 CDE Test vehicle',purchaseInvoice:'REF55'}}};
+  }});
+  await page.setViewportSize({width:820,height:1180});
+  page.setDefaultTimeout(5000);
+  await page.locator('tr[data-id="recOld"]').getByText('Scan document').click();
+  await page.getByLabel('Vehicle document').setInputFiles({name:'purchase.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
+  await page.getByText('Send to OpenAI & read',{exact:true}).click();
+  const apply=page.getByText('Fill selected fields',{exact:true});
+  await apply.waitFor();
+  assert(await apply.isDisabled());
+  await page.getByLabel('Type the registration printed').fill('AB12 CDE');
+  assert(await apply.isDisabled());
+  await page.getByLabel('I checked both').check();
+  const stock=page.getByLabel('Proposed Supplier stock-book');
+  assert.equal(await stock.inputValue(),'PR9L5J/U048PR');
+  await apply.click();
+  const value=k=>page.locator('#vatForm [name="'+k+'"]').inputValue();
+  assert.equal(await value('supplierStockNo'),'');
+  assert.equal(await value('registration'),'AB12 CDE');
+  assert.equal(await value('purchaseInvoice'),'REF55');
+  assert.deepEqual(calls.filter(c=>c.method==='POST').map(c=>c.path),['/api/document-draft']);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close()}
+});
