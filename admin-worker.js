@@ -1924,7 +1924,7 @@ async function readStockDocument(req, env, json) {
      'purchasePrice','purchaseVat','advert_Mileage','advert_MOT_Date','advert_Engine_size','vatWording','hammer','fees','grossTotal','vehicleLine','sellerSigned','buyerSigned','vinCorrection'];
   const schema = {type:'object',additionalProperties:false,required:keys,
     properties:Object.fromEntries(keys.map(k=>[k,{type:'string'}]))};
-  const task = 'If Project 55 Motors is the seller, return only a wrong document warning and leave all other fields blank. Read a UK vehicle purchase invoice or private receipt. Use seller details. For a purchase receipt use its Date of Sale as purchaseDate. Extract signature dates separately as sellerSigned and buyerSigned in YYYY-MM-DD. Never substitute them for a missing purchase date. Set vinCorrection to yes if a VIN is crossed out, overwritten or corrected, even when the replacement is legible. Never use struck-out digits. Description is make/model/variant only. Mileage in miles as digits, engine in litres. Copy exact VAT wording. Copy vehicleLine verbatim including text after separators. Extract UK registration (two letters, two digits and three letters, or other UK formats) beside the model even without a label. Return purchaseInvoice identifier only. For ALL auctions extract hammer and combined billed gross fees. Copy the explicitly printed gross invoice total before deposits into grossTotal. purchasePrice is the full gross invoice amount including billed auction fees, never just hammer. Exclude conditional charges. Flag ambiguous fees.';
+  const task = 'If Project 55 Motors is the seller, return only a wrong document warning and leave all other fields blank. Read a UK vehicle purchase invoice or private receipt. Use seller details. For a purchase receipt use its Date of Sale as purchaseDate. Extract signature dates separately as sellerSigned and buyerSigned in YYYY-MM-DD. Never substitute them for a missing purchase date. Set vinCorrection to yes if a VIN is crossed out, overwritten or corrected, even when the replacement is legible. Never use struck-out digits. Description is make/model/variant only. Mileage in miles as digits, engine in litres. Copy exact VAT wording. Copy vehicleLine verbatim including text after separators. For British Car Auctions copy the FIRST ITEM DESCRIPTION line from its initial slash-separated reference through make and model. The UK registration usually follows that reference. Neither half of the reference is the registration. Never take supplierStockNo from the customer address, account number or payment block. Extract UK registration (two letters, two digits and three letters, or other UK formats) beside the model even without a label. Return purchaseInvoice identifier only. For ALL auctions extract hammer and combined billed gross fees. Copy the explicitly printed gross invoice total before deposits into grossTotal. purchasePrice is the full gross invoice amount including billed auction fees, never just hammer. Exclude conditional charges. Flag ambiguous fees.';
   try {
     const response = await fetch('https://api.openai.com/v1/responses',{
       method:'POST',signal:AbortSignal.timeout(45000),
@@ -1974,7 +1974,7 @@ async function readStockDocument(req, env, json) {
           warn('Auction amount withheld. Verify the printed gross total, hammer and fees manually.');
         }
       }
-      delete draft.vehicleLine;
+      if(!/\bBCA\b|British Car Auctions/i.test(draft.supplierName))delete draft.vehicleLine;
       delete draft.grossTotal;
     }
     return json({draft});
