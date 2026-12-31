@@ -22,15 +22,6 @@ const refreshStockBtn = document.getElementById("refreshStockBtn");
 const addCarBtn = document.getElementById("addCarBtn");
 
 const stockFilters = document.getElementById("stockFilters");
-const stockMobileFilter = document.getElementById("stockMobileFilter");
-const stockMobileSearch = document.getElementById("stockMobileSearch");
-const stockMobileList = document.getElementById("stockMobileList");
-const stockMobileTitle = document.getElementById("stockMobileTitle");
-const stockMobileFeedback = document.getElementById("stockMobileFeedback");
-const stockMobileLayout = window.matchMedia("(max-width: 960px)");
-let stockMobileId = null;
-let stockMobileScroll = 0;
-let stockMobileFeedbackTimer;
 
 const stockView = document.getElementById("stockView");
 const analyticsView = document.getElementById("analyticsView");
@@ -786,7 +777,6 @@ function syncStockFilterUI() {
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", active ? "true" : "false");
   });
-  if (stockMobileFilter) stockMobileFilter.value = stockFilter;
 }
 
 stockFilters?.addEventListener("click", (e) => {
@@ -794,173 +784,6 @@ stockFilters?.addEventListener("click", (e) => {
   if (!btn) return;
   setStockFilter(btn.getAttribute("data-filter") || "All");
 });
-
-if (stockMobileFilter) {
-  for (const button of stockFilters.querySelectorAll("button[data-filter]")) {
-    const label = button.dataset.filter === "All" ? "All statuses" : button.textContent.trim();
-    stockMobileFilter.add(new Option(label, button.dataset.filter));
-  }
-  stockMobileFilter.addEventListener("change", () => setStockFilter(stockMobileFilter.value));
-}
-stockMobileSearch?.addEventListener("input", () => renderMobileStockList(filteredCars()));
-
-function stockStatusLabel(status) {
-  if (status === "In_prep") return "In Prep";
-  if (status === "Arriving_soon") return "Arriving Soon";
-  return status;
-}
-
-function renderMobileStockList(cars) {
-  if (!stockMobileList) return;
-  const search = stockMobileSearch.value.trim().toLowerCase().replace(/\s+/g, "");
-  const matches = cars.filter(car => [car.Make_Model, car.Registration, car.VIN ?? car.VIN_number ?? car["VIN number"] ?? car["VIN Number"]]
-    .some(value => String(value ?? "").toLowerCase().replace(/\s+/g, "").includes(search)));
-  document.getElementById("stockMobileCount").textContent = `${matches.length} ${matches.length === 1 ? "vehicle" : "vehicles"}`;
-  stockMobileList.innerHTML = matches.map(car => {
-    const status = normaliseStatus(car.Status);
-    const image = car.Photos?.[0]?.url;
-    const price = car.Price == null || car.Price === "" ? "" : `£${fmt.format(car.Price)}`;
-    const meta = [car.Registration, price].filter(Boolean).join(" · ");
-    return `<button type="button" class="stock-mobile-card" data-id="${escapeHtml(car.id)}">
-      <span class="stock-mobile-card-photo" aria-hidden="true">${image ? `<img src="${escapeHtml(image)}" alt="" loading="lazy">` : ""}</span>
-      <span class="stock-mobile-card-body">
-        <span class="stock-mobile-card-name">${escapeHtml(car.Make_Model || "Vehicle")}</span>
-        ${meta ? `<span class="stock-mobile-card-meta">${escapeHtml(meta)}</span>` : ""}
-        <span class="stock-mobile-status" data-status="${escapeHtml(status)}">${escapeHtml(stockStatusLabel(status))}</span>
-      </span>
-      <span class="stock-mobile-card-chevron" aria-hidden="true">›</span>
-    </button>`;
-  }).join("") || '<p class="stock-mobile-empty">No vehicles match your search and status filter.</p>';
-}
-
-function stockRow(id) {
-  return Array.from(table.rows).find(row => row.dataset.id === id);
-}
-
-function stockMobileEdits(row) {
-  const edits = new Map();
-  if (!row?.dataset.unsavedPurchaseEdits) return edits;
-  for (const control of row.querySelectorAll("input, textarea, select")) {
-    const initial = control instanceof HTMLSelectElement
-      ? Array.from(control.options).find(option => option.defaultSelected)?.value ?? control.options[0]?.value
-      : control.defaultValue;
-    if (initial !== control.value) edits.set(control.closest("td").classList[0], control.value);
-  }
-  return edits;
-}
-
-function showMobileStockRow(row, car) {
-  if (!row || !car) return;
-  row.classList.add("stock-mobile-selected");
-  stockView.classList.add("stock-mobile-editing");
-  stockMobileTitle.textContent = car.Make_Model || "Vehicle";
-  document.getElementById("stockMobileMeta").textContent = car.Registration || "";
-  const status = normaliseStatus(car.Status);
-  const badge = document.getElementById("stockMobileStatus");
-  badge.dataset.status = status;
-  badge.textContent = stockStatusLabel(status);
-
-  if (row.querySelector(".stock-mobile-field-label")) return;
-  const headings = Array.from(table.closest("table").tHead.rows[0].cells);
-  const sections = new Map([
-    ["col-make", "Vehicle identity"],
-    ["col-price", "Pricing and specifications"],
-    ["col-status", "Listing"],
-  ]);
-  for (const cell of row.cells) {
-    const control = cell.querySelector("input, textarea, select");
-    if (!control) continue;
-    const column = cell.classList[0];
-    const label = document.createElement("label");
-    const heading = headings.find(element => element.classList.contains(column));
-    label.className = "stock-mobile-field-label";
-    label.textContent = heading.textContent.trim();
-    control.id = `stock-${car.id}-${column}`;
-    label.htmlFor = control.id;
-    control.setAttribute("aria-label", label.textContent);
-    cell.prepend(label);
-    if (sections.has(column)) {
-      const title = document.createElement("h3");
-      title.className = "stock-mobile-section-label";
-      title.textContent = sections.get(column);
-      cell.prepend(title);
-    }
-    if (["col-registration", "col-vin"].includes(column)) {
-      control.autocapitalize = "characters";
-      control.autocomplete = "off";
-      control.spellcheck = false;
-    }
-    if (["col-price", "col-engine", "col-mileage"].includes(column)) {
-      control.inputMode = column === "col-mileage" ? "numeric" : "decimal";
-    }
-  }
-}
-
-stockMobileList?.addEventListener("click", event => {
-  const card = event.target.closest("button[data-id]");
-  if (!card) return;
-  stockMobileId = card.dataset.id;
-  stockMobileScroll = window.scrollY;
-  showMobileStockRow(stockRow(stockMobileId), lastCars.find(car => car.id === stockMobileId));
-  clearMobileStockFeedback();
-  window.scrollTo(0, 0);
-  stockMobileTitle.focus({ preventScroll: true });
-});
-
-document.getElementById("stockMobileBack")?.addEventListener("click", () => {
-  const row = stockRow(stockMobileId);
-  if (row?.querySelector(".stock-row-primary:disabled")) return;
-  if (stockMobileEdits(row).size && !confirm("Discard your unsaved vehicle changes?")) return;
-  const id = stockMobileId;
-  stockMobileId = null;
-  clearMobileStockFeedback();
-  renderStockTable();
-  const card = Array.from(stockMobileList.querySelectorAll("button[data-id]")).find(button => button.dataset.id === id);
-  (card || stockMobileSearch).focus({ preventScroll: true });
-  window.scrollTo(0, stockMobileScroll);
-});
-
-function clearMobileStockFeedback() {
-  window.clearTimeout(stockMobileFeedbackTimer);
-  if (stockMobileFeedback) stockMobileFeedback.textContent = "";
-}
-
-table?.addEventListener("click", event => {
-  const trigger = event.target.closest(".stock-mobile-actions");
-  if (!trigger) return;
-  const cell = trigger.closest("td");
-  const dialog = cell.querySelector(".stock-action-dialog");
-  const secondary = cell.querySelector(".stock-row-secondary");
-  const close = dialog.querySelector(".stock-action-dialog-close");
-  dialog.append(secondary);
-  for (const button of secondary.querySelectorAll("[data-mobile-label]")) {
-    button.dataset.desktopLabel = button.textContent;
-    button.textContent = button.dataset.mobileLabel;
-  }
-  dialog.addEventListener("close", () => {
-    trigger.after(secondary);
-    for (const button of secondary.querySelectorAll("[data-desktop-label]")) {
-      if (button.disabled && button.dataset.prevText) button.dataset.prevText = button.dataset.desktopLabel;
-      else button.textContent = button.dataset.desktopLabel;
-      delete button.dataset.desktopLabel;
-    }
-  }, { once: true });
-  dialog.showModal();
-  close.focus();
-});
-
-stockMobileLayout.addEventListener("change", event => {
-  if (!event.matches) table.querySelector(".stock-action-dialog[open]")?.close();
-});
-
-if (window.visualViewport) {
-  const updateStockKeyboard = () => {
-    const editingField = document.activeElement?.matches(".stock-mobile-selected input, .stock-mobile-selected textarea");
-    stockView.classList.toggle("stock-mobile-keyboard", editingField && window.innerHeight - window.visualViewport.height > 120);
-  };
-  window.visualViewport.addEventListener("resize", updateStockKeyboard);
-  table?.addEventListener("focusout", () => requestAnimationFrame(updateStockKeyboard));
-}
 
 function filteredCars() {
   const cars = Array.isArray(lastCars) ? lastCars : [];
@@ -1118,6 +941,8 @@ window.generateAI = generateAI;
 /* ---------- LOAD STOCK ---------- */
 
 async function loadStock() {
+  table.innerHTML = "";
+
   const r = await fetch(`${API}/all`, { credentials: "include" });
   if (!r.ok) return alert("Failed to load stock");
 
@@ -1128,17 +953,10 @@ async function loadStock() {
   renderStockTable();
 }
 
-function renderStockTable({ preserveMobileEdits = true } = {}) {
-  const before = stockRow(stockMobileId);
-  const edits = preserveMobileEdits ? stockMobileEdits(before) : new Map();
-  const wasBusy = before?.querySelector(".stock-row-primary:disabled");
-  before?.querySelector(".stock-action-dialog[open]")?.close();
+function renderStockTable() {
   table.innerHTML = "";
+
   const cars = filteredCars();
-  const selected = lastCars.find(car => car.id === stockMobileId);
-  if (!selected) stockMobileId = null;
-  stockView.classList.toggle("stock-mobile-editing", !!selected);
-  renderMobileStockList(cars);
 
   if (addCarBtn) addCarBtn.disabled = !!newCarDraft;
 
@@ -1182,7 +1000,7 @@ function renderStockTable({ preserveMobileEdits = true } = {}) {
       <td class="col-status">
         <select class="admin-cell-select col-status">
           ${statusOptions.map(s =>
-            `<option value="${s}" ${normaliseStatus(d.Status) === s ? "selected" : ""}>${stockStatusLabel(s)}</option>`
+            `<option value="${s}" ${normaliseStatus(d.Status) === s ? "selected" : ""}>${s}</option>`
           ).join("")}
         </select>
       </td>
@@ -1214,8 +1032,7 @@ function renderStockTable({ preserveMobileEdits = true } = {}) {
     table.appendChild(trNew);
   }
 
-  const rows = selected && !cars.includes(selected) ? [...cars, selected] : cars;
-  rows.forEach(c => {
+  cars.forEach(c => {
     const img = c.Photos?.[0]?.url || "";
 
     const tr = document.createElement("tr");
@@ -1252,7 +1069,7 @@ function renderStockTable({ preserveMobileEdits = true } = {}) {
       <td class="col-status">
         <select class="admin-cell-select col-status">
           ${statusOptions.map(s =>
-            `<option value="${s}" ${normaliseStatus(c.Status) === s ? "selected" : ""}>${stockStatusLabel(s)}</option>`
+            `<option value="${s}" ${normaliseStatus(c.Status) === s ? "selected" : ""}>${s}</option>`
           ).join("")}
         </select>
       </td>
@@ -1274,69 +1091,20 @@ function renderStockTable({ preserveMobileEdits = true } = {}) {
       </td>
 
       <td class="col-actions">
-        <div class="stock-row-buttons" style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="admin-btn tiny primary stock-row-primary" type="button">Save</button>
-          <button class="admin-btn ghost stock-mobile-actions" type="button" aria-haspopup="dialog">Actions</button>
-          <div class="stock-row-secondary">
-            <p class="stock-action-group-label">Documents and checks</p>
-            <button class="admin-btn tiny ghost" type="button" data-stock-action="accounts">Accounts</button>
-            ${normaliseStatus(c.Status) === "Sold" ? "" : '<button class="admin-btn tiny ghost" type="button" data-stock-action="scan">Scan document</button>'}
-            <button class="admin-btn tiny ghost" type="button" data-stock-action="pdi" data-mobile-label="PDI checklist">PDI</button>
-            <p class="stock-action-group-label">Advertising</p>
-            <button class="admin-btn tiny ghost" type="button" data-stock-action="ai" data-mobile-label="Generate AI advert copy">AI</button>
-            <p class="stock-action-group-label">Availability</p>
-            <button class="admin-btn tiny ghost" type="button" data-stock-action="sold">Mark sold</button>
-            <button class="admin-btn tiny ghost" type="button" data-stock-action="inactive" data-mobile-label="Mark inactive">Inactive</button>
-            <button class="admin-btn tiny ghost" type="button" data-stock-action="available" data-mobile-label="Mark available">Revert</button>
-          </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="admin-btn tiny primary" onclick="save('${c.id}', this)">Save</button>
+          <button class="admin-btn tiny ghost" onclick="openVat('${c.id}')">Accounts</button>
+          ${normaliseStatus(c.Status)==='Sold'?'':`<button type="button" class="admin-btn tiny ghost" onclick="scanStockPurchase('${c.id}',this)">Scan document</button>`}
+	  <button class="admin-btn tiny ghost" onclick="generateAI('${c.id}', this)">AI</button>
+	  <button class="admin-btn tiny ghost" onclick="openPdi('${c.id}')">PDI</button>
+	  <button class="admin-btn tiny ghost" onclick="markSold('${c.id}', this)">Mark sold</button>
+	  <button class="admin-btn tiny ghost" onclick="markInactive('${c.id}', this)">Inactive</button>
+	  <button class="admin-btn tiny ghost" onclick="markAvailable('${c.id}', this)">Revert</button>
         </div>
-        <dialog class="stock-action-dialog" aria-label="Vehicle actions">
-          <header class="stock-action-dialog-head">
-            <h2>Vehicle actions</h2>
-            <form method="dialog"><button class="admin-btn ghost stock-action-dialog-close" type="submit" aria-label="Close vehicle actions">Close</button></form>
-          </header>
-        </dialog>
       </td>`;
 
-    tr.querySelector(".stock-row-primary").addEventListener("click", event => save(c.id, event.currentTarget));
-    tr.querySelector(".stock-row-secondary").addEventListener("click", event => {
-      const button = event.target.closest("button[data-stock-action]");
-      if (!button) return;
-      const dialog = button.closest("dialog");
-      dialog?.close();
-      const actions = {
-        accounts: () => openVat(c.id),
-        scan: scanStockPurchase,
-        pdi: openPdi,
-        ai: generateAI,
-        sold: markSold,
-        inactive: markInactive,
-        available: markAvailable,
-      };
-      if (dialog && button.dataset.stockAction === "inactive" && !confirm("Mark this vehicle inactive?")) return;
-      actions[button.dataset.stockAction](c.id, button);
-    });
-    const dialog = tr.querySelector(".stock-action-dialog");
-    dialog.addEventListener("click", event => {
-      if (event.target !== dialog) return;
-      const bounds = dialog.getBoundingClientRect();
-      if (event.clientX < bounds.left || event.clientX > bounds.right ||
-          event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
-    });
-
-    if (c === selected && !cars.includes(c)) tr.classList.add("stock-mobile-extra-row");
     table.appendChild(tr);
   });
-
-  if (selected) {
-    const row = stockRow(selected.id);
-    showMobileStockRow(row, selected);
-    for (const [column, value] of edits) row.querySelector(`td.${column} :is(input, textarea, select)`).value = value;
-    if (edits.size) row.dataset.unsavedPurchaseEdits = "1";
-    if (wasBusy && stockMobileLayout.matches && !preserveMobileEdits) {
-      row.querySelector(".stock-row-primary").focus({ preventScroll: true });
-    }
-  }
 }
 
 /* Expand button handler (event delegation) */
@@ -1358,7 +1126,6 @@ let __p55LastTap = { t: 0, el: null };
 table?.addEventListener(
   "touchend",
   (e) => {
-    if (stockMobileLayout.matches) return;
     const ta = e.target.closest?.("textarea.admin-cell-textarea");
     if (!ta) return;
 
@@ -1383,7 +1150,6 @@ table?.addEventListener(
 
 // Desktop fallback: double-click textarea
 table?.addEventListener("dblclick", (e) => {
-  if (stockMobileLayout.matches) return;
   const ta = e.target.closest?.("textarea.admin-cell-textarea");
   if (!ta) return;
   const label =
@@ -1456,7 +1222,41 @@ window.cancelNewCar = cancelNewCar;
 
 async function save(id, btn) {
   const tr = btn.closest("tr");
-  const fields = collectFieldsFromRow(tr);
+
+  const valueIn = (colClass, selector = "input, textarea, select") => {
+    const cell = tr.querySelector(`td.${colClass}`);
+    const el = cell?.querySelector(selector);
+    return el ? el.value : "";
+  };
+
+  // Class-driven values (safe if columns are reordered in HTML)
+  const vinVal = txt(valueIn("col-vin"));
+  const v5cVal = txt(valueIn("col-v5c"));
+  const hpiVal = txt(valueIn("col-hpi"));
+
+  const core = {
+    Make_Model: txt(valueIn("col-make")),
+    Registration: txt(valueIn("col-registration")),
+    Price: num(valueIn("col-price")),
+    Mileage: num(valueIn("col-mileage")),
+    MOT_Date: txt(valueIn("col-mot")),
+    Engine_size: num(valueIn("col-engine")),
+    Fuel_type: txt(valueIn("col-fuel")),
+    Transmission: txt(valueIn("col-transmission")),
+    Status: txt(valueIn("col-status")),
+    ETA_in_stock: txt(valueIn("col-eta")),
+    Short_Description: txt(valueIn("col-shortdesc", "textarea")),
+    Full_Description: txt(valueIn("col-fulldesc", "textarea"))
+  };
+
+  // Use your exact Airtable field names (no fallbacks) to avoid ambiguity.
+  // If Airtable rejects one, the error message will directly reflect the real mismatch.
+  const fields = {
+    ...core,
+    ...(vinVal !== null ? { VIN: vinVal } : {}),
+    ...(v5cVal !== null ? { V5C_number: v5cVal } : {}),
+    ...(hpiVal !== null ? { HPI_report_number: hpiVal } : {})
+  };
 
   if (fields.Status === 'Reserved' && lastCars.find(car => car.id === id)?.Status !== 'Reserved') {
     // Keep the saved advert status until Record deposit & reserve succeeds.
@@ -1470,11 +1270,7 @@ async function save(id, btn) {
     return;
   }
 
-  const mobileSave = !!stockMobileFeedback && stockMobileId === id && stockMobileLayout.matches;
-  const inputs = mobileSave ? Array.from(tr.querySelectorAll(":is(input, textarea, select):enabled")) : [];
-  inputs.forEach(input => { input.disabled = true; });
-  if (mobileSave) clearMobileStockFeedback();
-  setRowBusy(btn, true, "Saving…");
+  setRowBusy(btn, true);
   try {
     const res = await fetch(`/api/update/${id}`, {
       method: "POST",
@@ -1499,17 +1295,9 @@ async function save(id, btn) {
     refreshPublicStockCache();
 
     // Re-apply the current filter so status changes move rows immediately.
-    renderStockTable({ preserveMobileEdits: stockMobileId !== id });
-    if (mobileSave) {
-      stockMobileFeedback.textContent = "Changes saved";
-      stockMobileFeedbackTimer = window.setTimeout(clearMobileStockFeedback, 3200);
-    }
+    renderStockTable();
     console.log("Saved", id);
-  } catch (error) {
-    console.error(error);
-    alert("Save failed due to a network error. Your edits are still open.");
   } finally {
-    inputs.forEach(input => { input.disabled = false; });
     setRowBusy(btn, false);
   }
 }

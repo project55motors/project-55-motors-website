@@ -54,7 +54,7 @@ async function setup(browser,options={}) {
    }
    return fulfill({error:'Unexpected API request'},500);
   }
-  if(p==='/admin-dashboard.html'||p==='/admin-dashboard.js') {
+  if(p==='/admin-dashboard.html'||p==='/admin-dashboard.js'||p==='/admin-stock-mobile.js') {
    return route.fulfill({contentType:p.endsWith('.js')?'text/javascript':'text/html',body:await readFile(path.join(root,path.basename(p)),'utf8')});
   }
   if(p==='/styles.css') {
@@ -265,7 +265,7 @@ test('Scan document on an existing stock row preserves manual data and requires 
   }});
   await page.setViewportSize({width:820,height:1180});
   page.setDefaultTimeout(5000);
-  assert.equal(await page.locator('tr[data-id="recSold"]').getByRole('button',{name:'Scan document'}).count(),0);
+  assert.equal(await page.locator('tr[data-id="recSold"]').getByRole('button',{name:'Scan document',includeHidden:true}).count(),0);
   await page.locator('.stock-mobile-card[data-id="recOld"]').click();
   await page.locator('tr[data-id="recOld"] .stock-mobile-actions').click();
   await page.locator('dialog.stock-action-dialog').getByRole('button',{name:'Scan document'}).click();
