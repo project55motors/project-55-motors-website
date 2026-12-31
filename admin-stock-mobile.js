@@ -16,16 +16,10 @@
     ["col-price", "Pricing and specifications"],
     ["col-status", "Listing"],
   ]);
-  const actionGroups = [
-    ["Documents and checks", ["Accounts", "Scan document", "PDI"]],
-    ["Advertising", ["AI"]],
-    ["Availability", ["Mark sold", "Inactive", "Revert"]],
-  ];
+  const statusShortcuts = new Set(["Mark sold", "Inactive", "Revert"]);
   const actionLabels = new Map([
     ["PDI", "PDI checklist"],
     ["AI", "Generate AI advert copy"],
-    ["Inactive", "Mark inactive"],
-    ["Revert", "Mark available"],
   ]);
   let selectedId = null;
   let listScroll = 0;
@@ -86,10 +80,7 @@
     trigger.textContent = "Actions";
     trigger.setAttribute("aria-haspopup", "dialog");
 
-    const secondary = document.createElement("div");
-    secondary.className = "stock-row-secondary";
-    secondary.append(...buttons);
-    buttonRow.append(trigger, secondary);
+    buttonRow.append(trigger);
 
     const dialog = document.createElement("dialog");
     dialog.className = "stock-action-dialog";
@@ -97,42 +88,34 @@
     dialog.innerHTML = `<header class="stock-action-dialog-head">
       <h2>Vehicle actions</h2>
       <form method="dialog"><button class="admin-btn ghost" type="submit" aria-label="Close vehicle actions">Close</button></form>
-    </header>`;
+    </header><div class="stock-action-list"></div>`;
     cell.append(dialog);
 
-    const alternateLabels = buttons.flatMap(button => {
+    const actionList = dialog.querySelector(".stock-action-list");
+    const actions = buttons.flatMap(button => {
       const name = button.textContent.trim();
-      return actionLabels.has(name) ? [{ button, name, alternate: actionLabels.get(name) }] : [];
+      return statusShortcuts.has(name) ? [] : [{ button, name, label: actionLabels.get(name) ?? name }];
     });
+    const advert = actions.find(action => action.name === "AI");
     trigger.addEventListener("click", () => {
-      const grouped = new Set();
-      for (const [heading, names] of actionGroups) {
-        const group = names.map(name => buttons.find(button => button.textContent.trim() === name)).filter(Boolean);
-        if (!group.length) continue;
-        const label = document.createElement("p");
-        label.className = "stock-action-group-label";
-        label.textContent = heading;
-        secondary.append(label, ...group);
-        for (const button of group) grouped.add(button);
+      for (const { button, name, label } of actions) {
+        if (name !== label) button.textContent = label;
+        actionList.append(button);
       }
-      for (const button of buttons) {
-        if (!grouped.has(button)) secondary.append(button);
-      }
-      dialog.append(secondary);
-      for (const { button, alternate } of alternateLabels) button.textContent = alternate;
+      if (advert) actionList.append(advert.button);
       dialog.showModal();
       dialog.querySelector("form button").focus();
     });
 
     // Close the sheet before the original button opens a prompt, popup or another dialog.
-    secondary.addEventListener("click", event => {
+    actionList.addEventListener("click", event => {
       if (dialog.open && event.target.closest("button")) dialog.close();
     }, { capture: true });
 
     dialog.addEventListener("close", () => {
-      secondary.replaceChildren(...buttons);
-      trigger.after(secondary);
-      for (const { button, name } of alternateLabels) {
+      trigger.before(...buttons);
+      for (const { button, name, label } of actions) {
+        if (name === label) continue;
         if (button.dataset.prevText) button.dataset.prevText = name;
         else button.textContent = name;
       }
@@ -145,6 +128,13 @@
     });
   }
 
+  function displayStatusOptions(row) {
+    for (const option of row.querySelectorAll("td.col-status select option[value]")) {
+      const label = statusLabel(option.value);
+      if (label !== option.value) option.textContent = layout.matches ? label : option.value;
+    }
+  }
+
   function showRow(row) {
     const car = lastCars.find(record => record.id === row.dataset.id);
     const status = normaliseStatus(car.Status);
@@ -154,6 +144,7 @@
     document.getElementById("stockMobileMeta").textContent = car.Registration || "";
     badge.dataset.status = status;
     badge.textContent = statusLabel(status);
+    displayStatusOptions(row);
 
     if (row.querySelector(".stock-mobile-field-label")) return;
     for (const cell of row.cells) {
@@ -226,6 +217,7 @@
 
   layout.addEventListener("change", event => {
     if (!event.matches) table.querySelector(".stock-action-dialog[open]")?.close();
+    for (const row of table.rows) displayStatusOptions(row);
   });
   if (window.visualViewport) {
     const updateKeyboard = () => {

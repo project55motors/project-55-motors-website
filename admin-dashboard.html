@@ -497,9 +497,7 @@ fieldset[id]{scroll-margin-top:15px}
   #stockTable .stock-mobile-section-label,
   #stockTable .stock-mobile-field-label,
   #stockTable .stock-mobile-actions,
-  #stockTable .stock-action-group-label,
   #stockTable .stock-action-dialog { display: none; }
-  #stockTable .stock-row-secondary { display: contents; }
 
   @media (max-width: 960px) {
     body.admin-body {
@@ -737,7 +735,7 @@ fieldset[id]{scroll-margin-top:15px}
     #stockView #stockTable .stock-mobile-selected > td.col-actions > div { justify-content: end; align-items: center; }
     #stockView #stockTable .stock-row-primary { order: 2; flex: 1 1 52%; }
     #stockView #stockTable .stock-mobile-actions { display: inline-flex; justify-content: center; align-items: center; order: 1; flex: 1 1 34%; }
-    #stockView #stockTable .stock-row-secondary { display: none; }
+    #stockView #stockTable .stock-mobile-selected > td.col-actions > div > button:not(.stock-row-primary, .stock-mobile-actions) { display: none; }
     #stockView #stockTable .stock-action-dialog[open] {
       display: block;
       width: min(100%, 540px);
@@ -756,8 +754,8 @@ fieldset[id]{scroll-margin-top:15px}
     #stockView .stock-action-dialog::backdrop { background: #030813b8; }
     #stockView .stock-action-dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     #stockView .stock-action-dialog-head :is(h2, h3) { margin: 0; font-size: 20px; }
-    #stockView #stockTable .stock-action-dialog[open] .stock-row-secondary { display: grid; gap: 4px; }
-    #stockView .stock-action-dialog .stock-row-secondary button {
+    #stockView .stock-action-list { display: grid; margin-top: 8px; }
+    #stockView .stock-action-list button {
       width: 100%;
       border-color: transparent transparent var(--staff-border);
       border-radius: 5px;
@@ -765,9 +763,8 @@ fieldset[id]{scroll-margin-top:15px}
       text-align: left;
       font-size: 15px;
     }
-    #stockView .stock-action-dialog .stock-row-secondary button:hover { background: #1f2d44; }
-    #stockView .stock-action-dialog .stock-row-secondary [data-stock-action="inactive"] { color: #ffc1c7; }
-    #stockView #stockTable .stock-action-dialog .stock-action-group-label { display: block; margin: 12px 0 3px; color: var(--staff-secondary); font-size: 13px; font-weight: 650; }
+    #stockView .stock-action-list button:hover { background: #1f2d44; }
+    #stockView .stock-action-list button:last-child { border-bottom-color: transparent; }
   }
 </style>
 </head>
@@ -1157,6 +1154,6 @@ fieldset[id]{scroll-margin-top:15px}
 
 <script src="/vendor/jspdf.umd.min.js?v=3.0.4" defer></script>
 <script src="/admin-dashboard.js?v=purchase-scan-3" defer></script>
-<script src="/admin-stock-mobile.js?v=1" defer></script>
+<script src="/admin-stock-mobile.js?v=2" defer></script>
 </body>
 </html>
