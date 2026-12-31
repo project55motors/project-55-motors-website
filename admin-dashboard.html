@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
   <title>Admin Dashboard – Project 55 Motors</title>
   <link rel="stylesheet" href="/styles.css?v=20260117b" />
 
@@ -490,6 +490,283 @@ fieldset[id]{scroll-margin-top:15px}
 }
 @media(max-height:540px){.vat-head{padding:10px 18px}.vat-head h2{font-size:16px}.vat-eyebrow{display:none}#vatSections{padding-top:4px;padding-bottom:4px}.vat-foot{padding-top:8px;padding-bottom:8px}#vatNote{max-height:18px}.vat-actions{margin-top:6px}}
 </style>
+<style>
+  #stockMobileControls,
+  #stockMobileList,
+  #stockMobileHeading,
+  #stockTable .stock-mobile-section-label,
+  #stockTable .stock-mobile-field-label,
+  #stockTable .stock-mobile-actions,
+  #stockTable .stock-action-dialog { display: none; }
+
+  @media (max-width: 960px) {
+    body.admin-body {
+      --staff-gutter: clamp(14px, 4vw, 28px);
+      --staff-surface: #121c2d;
+      --staff-border: #2c3b51;
+      --staff-secondary: #acbcd4;
+      height: auto;
+      min-height: 100dvh;
+      background: radial-gradient(760px 420px at 12% 120px, #0e2345, transparent 90%) no-repeat, #080e1a;
+    }
+    .admin-body .admin-header {
+      position: relative;
+      padding: calc(8px + env(safe-area-inset-top, 0px)) 0 0;
+      background: #0c1525;
+    }
+    .admin-body .admin-header-inner,
+    .admin-body .admin-tabs,
+    .admin-body .admin-main {
+      padding-left: max(var(--staff-gutter), env(safe-area-inset-left, 0px));
+      padding-right: max(var(--staff-gutter), env(safe-area-inset-right, 0px));
+    }
+    .admin-body .admin-header-inner { grid-template-columns: 38px minmax(0, 1fr) auto; gap: 10px; }
+    .admin-body .admin-home-logo {
+      grid-area: 1 / 1;
+      width: 38px;
+      height: 38px;
+      border-radius: 9px;
+      box-shadow: none;
+    }
+    .admin-body .admin-home-logo img { width: 100%; height: auto; }
+    .admin-body .admin-brand { grid-area: 1 / 2; min-width: 0; }
+    .admin-body .admin-brand .admin-mark { font-size: 10px; letter-spacing: .065em; }
+    .admin-body .admin-brand .admin-sub { font-size: 15px; margin-top: 1px; }
+    .admin-body .admin-actions { grid-area: 1 / 3; }
+    .admin-body .admin-logout { min-height: 44px; padding: 6px 10px; border-radius: 9px; font-size: 13px; }
+    .admin-body .admin-tabs { gap: 2px; margin-top: 5px; }
+    .admin-body .admin-tab {
+      padding: 6px clamp(6px, 2vw, 14px);
+      min-height: 44px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      color: var(--staff-secondary);
+      font-size: clamp(12px, 3.2vw, 14px);
+    }
+    .admin-body .admin-tab.is-active {
+      border-color: #749bff;
+      background: transparent;
+      box-shadow: none;
+      color: #fff;
+    }
+    .admin-body .admin-main { padding-top: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+
+    #stockView.stock-mobile-ready #stockFilters { display: none !important; }
+    #stockView > .admin-view-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 12px 8px;
+      margin: 4px 0 10px;
+    }
+    #stockView .admin-view-head .admin-h2 { font-size: clamp(18px, 5.5vw, 27px); line-height: 1.1; }
+    #stockView .admin-view-actions { justify-content: flex-end; gap: 6px; }
+    #stockView .admin-btn { min-height: 44px; border-radius: 9px; padding: 8px 12px; box-shadow: none; }
+    #stockView .admin-btn.primary { background: #2958ce; border-color: #4679ef; }
+    #stockView .admin-btn.primary:hover { background: #3467df; }
+    #stockView.stock-mobile-ready #stockMobileControls {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+    }
+    #stockMobileSearch, #stockMobileFilter, #stockView .stock-mobile-selected :is(input, select, textarea) {
+      min-width: 0;
+      max-width: 100%;
+      min-height: 46px;
+      padding: 10px 12px;
+      border: 1px solid var(--staff-border);
+      border-radius: 9px;
+      background: #0b1424 !important;
+      color: #f0f4fc;
+      color-scheme: dark;
+      font: inherit;
+      font-size: 16px;
+      line-height: 1.4;
+    }
+    #stockMobileSearch { grid-column: 1 / -1; width: 100%; }
+    #stockMobileSearch::placeholder { color: var(--staff-secondary); }
+    #stockMobileCount { color: var(--staff-secondary); font-size: 14px; }
+    #stockView.stock-mobile-ready #stockMobileList { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    #stockMobileList p { margin: 0; padding: 14px; color: var(--staff-secondary); }
+    #stockView :is(button, input, select, textarea):focus-visible {
+      outline: 2px solid #9ebaff;
+      outline-offset: 2px;
+    }
+    .stock-mobile-card {
+      display: grid;
+      grid-template-columns: 70px minmax(0, 1fr) 16px;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 80px;
+      padding: 9px;
+      border: 1px solid var(--staff-border);
+      border-radius: 12px;
+      background: var(--staff-surface);
+      color: #f0f4fc;
+      text-align: left;
+      font: inherit;
+      cursor: pointer;
+    }
+    .stock-mobile-card:hover { border-color: #60779c; }
+    .stock-mobile-card-photo {
+      display: block;
+      width: 70px;
+      height: 60px;
+      overflow: hidden;
+      border-radius: 7px;
+      object-fit: cover;
+      background: #1b2a42;
+    }
+    .stock-mobile-card-photo img { width: 100%; height: 100%; object-fit: cover; }
+    .stock-mobile-card-body { display: grid; justify-items: start; min-width: 0; gap: 3px; }
+    .stock-mobile-card-name { font-weight: 750; font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
+    .stock-mobile-card-meta, #stockMobileMeta { color: var(--staff-secondary); font-size: 13px; overflow-wrap: anywhere; }
+    .stock-mobile-card-chevron { color: var(--staff-secondary); font-size: 20px; line-height: 1; text-align: center; }
+    .stock-mobile-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid #51678b;
+      border-radius: 999px;
+      background: #233452;
+      color: #c5d6ff;
+      padding: 3px 8px;
+      font-size: 12px;
+      font-weight: 650;
+      line-height: 1.25;
+    }
+    .stock-mobile-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .stock-mobile-status[data-status="In_prep"] { color: #ffd298; background: #362d23; border-color: #6f5537; }
+    .stock-mobile-status[data-status="Available"] { color: #a4e6cf; background: #19362f; border-color: #326455; }
+    .stock-mobile-status:is([data-status="Sold"], [data-status="Inactive"], [data-status="Hidden"]) {
+      color: #c8d2e3;
+      background: #292f3c;
+      border-color: #4b5669;
+    }
+    #stockMobileStatus:empty, #stockMobileMeta:empty { display: none; }
+    #stockView.stock-mobile-ready > .admin-table-card { display: none; }
+    #stockView.stock-mobile-editing > .admin-view-head,
+    #stockView.stock-mobile-ready.stock-mobile-editing > #stockMobileList { display: none; }
+    #stockView.stock-mobile-editing > #stockMobileHeading { display: block; margin-bottom: 17px; }
+    #stockMobileBack { margin: 0 0 5px -12px; border-color: transparent; background: transparent; color: #a9c4ff; }
+    #stockMobileTitle { margin: 5px 0 3px; font-size: clamp(22px, 6.5vw, 35px); line-height: 1.15; overflow-wrap: anywhere; }
+    #stockMobileMeta { margin: 0; }
+    #stockView.stock-mobile-editing > .admin-table-card {
+      display: block;
+      overflow: visible;
+      border: 1px solid var(--staff-border);
+      border-radius: 12px;
+      background: var(--staff-surface);
+      box-shadow: none;
+    }
+    #stockView.stock-mobile-ready .admin-table-wrap { overflow: visible; position: static; }
+    #stockView.stock-mobile-ready .admin-table.has-col-classes,
+    #stockView.stock-mobile-ready #stockTable { display: block; width: 100%; min-width: 0; }
+    #stockView.stock-mobile-ready .admin-table thead,
+    #stockView.stock-mobile-ready #stockTable > tr:not(.stock-mobile-selected) { display: none; }
+    #stockView #stockTable > .stock-mobile-selected { display: block; }
+    #stockView #stockTable > .stock-mobile-selected > td {
+      display: block;
+      position: static;
+      width: auto;
+      min-width: 0;
+      max-width: none;
+      border: 0;
+      background: transparent !important;
+      box-shadow: none;
+      padding: 8px 14px;
+    }
+    #stockView #stockTable .stock-mobile-selected > td.col-photo { display: none; }
+    #stockView #stockTable .stock-mobile-selected > td.col-make { padding-top: 16px; }
+    #stockView #stockTable .stock-mobile-section-label {
+      display: block;
+      margin: 10px 0 15px;
+      padding-top: 14px;
+      border-top: 1px solid var(--staff-border);
+      color: #f0f4fc;
+      font-size: 17px;
+      line-height: 1.3;
+    }
+    #stockView #stockTable .col-make .stock-mobile-section-label { margin-top: 0; padding-top: 0; border: 0; }
+    #stockView #stockTable .stock-mobile-field-label {
+      display: block;
+      margin-bottom: 5px;
+      color: #d4dff0;
+      font-size: 13px;
+      font-weight: 650;
+    }
+    #stockView .stock-mobile-selected :is(input, select, textarea) { display: block; width: 100%; scroll-margin-block: 16px 75px; }
+    #stockView .stock-mobile-selected input[type="date"] { -webkit-appearance: none; appearance: none; }
+    #stockView .stock-mobile-selected input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+    #stockView .stock-mobile-selected textarea { min-height: 106px; }
+    #stockView .stock-mobile-selected .col-fulldesc textarea { min-height: 160px; }
+    #stockView #stockTable > .stock-mobile-selected > td:is(.col-shortdesc, .col-fulldesc) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 5px 8px;
+    }
+    #stockView .stock-mobile-selected :is(.col-shortdesc, .col-fulldesc) .stock-mobile-field-label { margin: 0; }
+    #stockView .stock-mobile-selected .admin-desc-cell { display: contents; }
+    #stockView .stock-mobile-selected .admin-expand-btn {
+      grid-column: 2;
+      position: static;
+      min-width: 44px;
+      min-height: 44px;
+    }
+    #stockView .stock-mobile-selected .admin-cell-textarea { grid-column: 1 / -1; }
+    #descOverlay .admin-btn { min-width: 44px; min-height: 44px; }
+    #stockView #stockTable .stock-mobile-selected > td.col-actions {
+      position: sticky;
+      z-index: 9;
+      bottom: 0;
+      background: #10192a !important;
+      border-top: 1px solid var(--staff-border);
+      border-radius: 0 0 11px 11px;
+      box-shadow: 0 -8px 20px #07102155;
+      padding: 9px 14px max(9px, env(safe-area-inset-bottom, 0px));
+    }
+    #stockView.stock-mobile-keyboard #stockTable .stock-mobile-selected > td.col-actions { position: static; }
+    #stockView #stockTable .stock-mobile-selected > td.col-actions > div { justify-content: end; align-items: center; }
+    #stockView #stockTable .stock-row-primary { order: 2; flex: 1 1 52%; }
+    #stockView #stockTable .stock-mobile-actions { display: inline-flex; justify-content: center; align-items: center; order: 1; flex: 1 1 34%; }
+    #stockView #stockTable .stock-mobile-selected > td.col-actions > div > button:not(.stock-row-primary, .stock-mobile-actions) { display: none; }
+    #stockView #stockTable .stock-action-dialog[open] {
+      display: block;
+      width: min(100%, 540px);
+      max-width: 100%;
+      max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px)));
+      margin: auto auto 0;
+      padding: 14px max(16px, env(safe-area-inset-right, 0px)) max(14px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border: 1px solid #455471;
+      border-radius: 17px 17px 0 0;
+      color: #f0f4fc;
+      background: #151f30;
+      box-shadow: 0 -15px 50px #0008;
+    }
+    #stockView .stock-action-dialog::backdrop { background: #030813b8; }
+    #stockView .stock-action-dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    #stockView .stock-action-dialog-head :is(h2, h3) { margin: 0; font-size: 20px; }
+    #stockView .stock-action-list { display: grid; margin-top: 8px; }
+    #stockView .stock-action-list button {
+      width: 100%;
+      border-color: transparent transparent var(--staff-border);
+      border-radius: 5px;
+      background: transparent;
+      text-align: left;
+      font-size: 15px;
+    }
+    #stockView .stock-action-list button:hover { background: #1f2d44; }
+    #stockView .stock-action-list button:last-child { border-bottom-color: transparent; }
+  }
+</style>
 </head>
 <body class="admin-body">
 
@@ -553,6 +830,19 @@ fieldset[id]{scroll-margin-top:15px}
           <button class="admin-btn primary" id="addCarBtn" type="button">Add car</button>
           <button class="admin-btn ghost" id="refreshStockBtn" type="button">Refresh</button>
         </div>
+        <div id="stockMobileControls">
+          <input class="admin-input" id="stockMobileSearch" type="search" placeholder="Search model, reg or VIN" aria-label="Search stock" autocomplete="off" />
+          <span id="stockMobileCount" role="status"></span>
+          <select id="stockMobileFilter" aria-label="Filter stock by status"></select>
+        </div>
+      </div>
+
+      <div id="stockMobileList"></div>
+      <div id="stockMobileHeading">
+        <button class="admin-btn ghost" id="stockMobileBack" type="button"><span aria-hidden="true">←</span> Back to stock</button>
+        <div><span class="stock-mobile-status" id="stockMobileStatus"></span></div>
+        <h2 id="stockMobileTitle" tabindex="-1"></h2>
+        <p id="stockMobileMeta"></p>
       </div>
 
       <div class="admin-card admin-table-card">
@@ -864,5 +1154,6 @@ fieldset[id]{scroll-margin-top:15px}
 
 <script src="/vendor/jspdf.umd.min.js?v=3.0.4" defer></script>
 <script src="/admin-dashboard.js?v=purchase-scan-3" defer></script>
+<script src="/admin-stock-mobile.js?v=2" defer></script>
 </body>
 </html>
