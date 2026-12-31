@@ -90,7 +90,7 @@ test('Mark sold always opens the sale check with unsaved row fields', async () =
 test('Save with Sold opens the sale form before any ordinary update', async () => {
   const calls = [];
   const row = { querySelector: selector => ({ querySelector: () => ({ value: selector === 'td.col-status' ? 'Sold' : '' }) }) };
-  const ctx = context(['save'], {
+  const ctx = context(['save', 'collectFieldsFromRow'], {
     txt: value => value === '' ? null : value.trim(),
     num: value => value === '' ? null : Number(value),
     openVat: (...args) => calls.push(args),
@@ -485,7 +485,7 @@ test('AI review, generation, approval and associated event wiring are byte-prese
 test('Reserved opens Deposit with pending edits and defers the status change', async () => {
   const calls = [];
   const row = { querySelector: selector => ({ querySelector: () => ({ value: selector === 'td.col-status' ? 'Reserved' : selector === 'td.col-price' ? '9999' : '' }) }) };
-  const ctx = context(['save'], {
+  const ctx = context(['save', 'collectFieldsFromRow'], {
     lastCars: [{ id: 'recOld', Status: 'Available' }],
     txt: value => value || null,
     num: value => value ? Number(value) : null,

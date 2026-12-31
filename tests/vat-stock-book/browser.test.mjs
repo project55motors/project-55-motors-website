@@ -265,9 +265,10 @@ test('Scan document on an existing stock row preserves manual data and requires 
   }});
   await page.setViewportSize({width:820,height:1180});
   page.setDefaultTimeout(5000);
-  const scan=id=>page.locator('tr[data-id="'+id+'"]').getByRole('button',{name:'Scan document'});
-  assert.equal(await scan('recSold').count(),0);
-  await scan('recOld').click();
+  assert.equal(await page.locator('tr[data-id="recSold"]').getByRole('button',{name:'Scan document'}).count(),0);
+  await page.locator('.stock-mobile-card[data-id="recOld"]').click();
+  await page.locator('tr[data-id="recOld"] .stock-mobile-actions').click();
+  await page.locator('dialog.stock-action-dialog').getByRole('button',{name:'Scan document'}).click();
   await page.getByLabel('Vehicle document').setInputFiles({name:'purchase.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
   await page.getByText('Send to OpenAI & read',{exact:true}).click();
   await page.getByText('Fill selected fields',{exact:true}).click();
@@ -294,7 +295,9 @@ test('BCA review requires verified registration and matching VIN before draft tr
   }});
   await page.setViewportSize({width:820,height:1180});
   page.setDefaultTimeout(5000);
-  await page.locator('tr[data-id="recOld"]').getByText('Scan document').click();
+  await page.locator('.stock-mobile-card[data-id="recOld"]').click();
+  await page.locator('tr[data-id="recOld"] .stock-mobile-actions').click();
+  await page.locator('dialog.stock-action-dialog').getByRole('button',{name:'Scan document'}).click();
   await page.getByLabel('Vehicle document').setInputFiles({name:'purchase.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
   await page.getByText('Send to OpenAI & read',{exact:true}).click();
   const apply=page.getByText('Fill selected fields',{exact:true});
