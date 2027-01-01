@@ -20,7 +20,7 @@
     ["col-price", "Pricing and specifications"],
     ["col-status", "Listing"],
   ]);
-  const statusShortcuts = new Set(["Mark sold", "Inactive", "Revert"]);
+  const statusShortcuts = new Set(["Inactive", "Revert"]);
   const actionLabels = new Map([
     ["PDI", "PDI checklist"],
     ["AI", "Generate AI advert copy"],
@@ -137,7 +137,7 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "admin-btn ghost";
-      if (action.name === "Mark sold") button.classList.add("stock-menu-status-start");
+      if (action.name === "Inactive") button.classList.add("stock-menu-status-start");
       button.textContent = action.label;
       button.disabled = action.button.disabled;
       button.addEventListener("click", () => {
@@ -173,7 +173,7 @@
     const actions = buttons.map(button => {
       const name = button.textContent.trim();
       return { button, name, label: actionLabels.get(name) ?? name };
-    });
+    }).filter(action => action.name !== "Mark sold");
     const aiIndex = actions.findIndex(action => action.name === "AI");
     if (aiIndex !== -1 && actions.some(action => action.name === "PDI")) {
       const [ai] = actions.splice(aiIndex, 1);

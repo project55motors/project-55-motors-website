@@ -113,27 +113,32 @@ test('tablet Actions reopens outside the stock scroll area without a native moda
   const menu=page.getByRole('dialog',{name:'Vehicle actions'});
   await menu.waitFor();
   assert.equal(await menu.evaluate(el=>el.parentElement===document.body),true);
-  assert.equal(await menu.locator('.stock-action-list button').count(),7);
+  const labels=['Accounts','Scan document','PDI checklist','Generate AI advert copy','Mark inactive','Mark available'];
+  assert.deepEqual(await menu.locator('.stock-action-list button').allTextContents(),labels);
   await page.keyboard.press('Escape');
   await menu.waitFor({state:'hidden'});
   assert.equal(await trigger.evaluate(el=>document.activeElement===el),true);
   await trigger.evaluate(el=>{el.click();el.click();el.click();});
-  assert.equal(await menu.locator('.stock-action-list button').count(),7);
+  assert.deepEqual(await menu.locator('.stock-action-list button').allTextContents(),labels);
   assert.deepEqual(errors,[]);
   assert.equal(calls.some(c=>c.method==='POST'),false);
  }finally{await close();await browser.close();}
 });
 
-test('real Chromium: old-stock Sold action opens blank accounting form without updating Cars',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
+test('real Chromium: Sold opens blank accounting and carries the unsaved asking price',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
  const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
  const {page,calls,errors,close}=await setup(browser);
  try {
-  assert.deepEqual(await page.locator('tr[data-id="recOld"] td.col-actions').getByRole('button').allTextContents(),['Save','Actions']);
-  await stockAction(page,'recOld','Mark sold');
+  const row=page.locator('tr[data-id="recOld"]');
+  assert.deepEqual(await row.locator('td.col-actions').getByRole('button').allTextContents(),['Save','Actions']);
+  await row.locator('td.col-price input').fill('10000');
+  await row.locator('td.col-status select').selectOption('Sold');
   await page.waitForSelector('#vatDialog[open]');
   assert.equal(await page.locator('#vat-section-Sale').isVisible(),true);
   assert.equal(await page.locator('[name="registration"]').inputValue(),'OLD 123');
   await blankAccounting(page);
+  await page.getByRole('tab',{name:'Advert',exact:true}).click();
+  assert.equal(await page.locator('[name="advert_Price"]').inputValue(),'10000.00');
   assert.equal(calls.some(c=>c.method==='POST'),false);
   assert.deepEqual(errors,[]);
  }finally{await close();await browser.close();}
@@ -148,6 +153,34 @@ test('real Chromium: Sold dropdown routes to the same form and restores availabi
   assert.equal(await page.locator('tr[data-id="recOld"] td.col-status select').inputValue(),'Available');
   await blankAccounting(page);
   assert.equal(calls.some(c=>c.path.startsWith('/api/update/')),false);
+  assert.deepEqual(errors,[]);
+ }finally{await close();await browser.close();}
+});
+
+test('real Chromium: availability shortcuts send only Status, while Save submits other row edits',{skip:!enabled},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ const updatePath='/api/update/recOld';
+ const {page,calls,errors,close}=await setup(browser,{api:({path})=>{
+  if(path===updatePath||path==='/api/stock/refresh')return {body:{ok:true}};
+ }});
+ try {
+  const row=page.locator('tr[data-id="recOld"]');
+  for(const status of ['Inactive','Available']) {
+   await row.locator('td.col-price input').fill('10000');
+   await stockAction(page,'recOld',`Mark ${status.toLowerCase()}`);
+   await row.locator(`td.col-status option:checked[value="${status}"]`).waitFor({state:'attached'});
+   assert.equal(await row.locator('td.col-price input').inputValue(),'9999');
+  }
+  const updates=()=>calls.filter(c=>c.path===updatePath).map(c=>c.body);
+  assert.deepEqual(updates(),[{Status:'Inactive'},{Status:'Available'}]);
+  await row.locator('td.col-price input').fill('10000');
+  await row.locator('td.col-status select').selectOption('Inactive');
+  const saved=page.waitForResponse(r=>new URL(r.url()).pathname===updatePath);
+  await row.getByRole('button',{name:'Save',exact:true}).click();
+  await saved;
+  assert.equal(updates().length,3);
+  assert.equal(updates()[2].Status,'Inactive');
+  assert.equal(updates()[2].Price,10000);
   assert.deepEqual(errors,[]);
  }finally{await close();await browser.close();}
 });
