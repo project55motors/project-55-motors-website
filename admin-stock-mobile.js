@@ -29,6 +29,8 @@
   ]);
   let selectedId = null;
   let listScroll = 0;
+  let tableMenu;
+  let tableMenuTrigger;
 
   const filterButtons = Array.from(stockFilters.querySelectorAll("button[data-filter]"));
   for (const button of filterButtons) {
@@ -74,19 +76,83 @@
     }).join("") || '<p class="stock-mobile-empty">No vehicles match your search and status filter.</p>';
   }
 
-  function positionTableMenu(dialog, trigger) {
+  function positionTableMenu() {
+    if (!tableMenuTrigger) return;
+    if (!tableMenuTrigger.isConnected) {
+      closeTableMenu();
+      return;
+    }
     const edge = 12;
     const gap = 8;
-    const anchor = trigger.getBoundingClientRect();
-    dialog.style.removeProperty("--stock-menu-top");
-    dialog.style.removeProperty("--stock-menu-right");
-    const menu = dialog.getBoundingClientRect();
+    const anchor = tableMenuTrigger.getBoundingClientRect();
     const { clientWidth, clientHeight } = document.documentElement;
+    const viewport = window.visualViewport;
+    const left = viewport?.offsetLeft ?? 0;
+    const topEdge = viewport?.offsetTop ?? 0;
+    const rightEdge = left + (viewport?.width ?? clientWidth);
+    const bottomEdge = topEdge + (viewport?.height ?? clientHeight);
+    if (anchor.bottom <= topEdge || anchor.top >= bottomEdge || anchor.right <= left || anchor.left >= rightEdge) {
+      closeTableMenu();
+      return;
+    }
+    tableMenu.style.setProperty("--stock-menu-max-height", `${Math.max(44, Math.min(440, bottomEdge - topEdge - edge * 2))}px`);
+    tableMenu.style.setProperty("--stock-menu-max-width", `${Math.max(0, rightEdge - left - edge * 2)}px`);
+    const menu = tableMenu.getBoundingClientRect();
     const below = anchor.bottom + gap;
-    const top = below + menu.height <= clientHeight - edge ? below : anchor.top - menu.height - gap;
-    const right = Math.min(clientWidth - anchor.right, clientWidth - menu.width - edge);
-    dialog.style.setProperty("--stock-menu-top", `${Math.max(edge, top)}px`);
-    dialog.style.setProperty("--stock-menu-right", `${Math.max(edge, right)}px`);
+    const top = below + menu.height <= bottomEdge - edge ? below : anchor.top - menu.height - gap;
+    const right = Math.max(clientWidth - rightEdge + edge, Math.min(clientWidth - anchor.right, clientWidth - left - menu.width - edge));
+    tableMenu.style.setProperty("--stock-menu-top", `${Math.max(topEdge + edge, top)}px`);
+    tableMenu.style.setProperty("--stock-menu-right", `${right}px`);
+  }
+
+  function closeTableMenu(restoreFocus = false) {
+    if (!tableMenuTrigger) return;
+    const trigger = tableMenuTrigger;
+    tableMenuTrigger = null;
+    tableMenu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus && trigger.isConnected) trigger.focus({ preventScroll: true });
+  }
+
+  function openTableMenu(trigger, actions) {
+    const wasOpen = tableMenuTrigger === trigger;
+    closeTableMenu();
+    if (wasOpen) return;
+
+    if (!tableMenu) {
+      tableMenu = document.createElement("div");
+      tableMenu.id = "stockTableActionsMenu";
+      tableMenu.setAttribute("role", "dialog");
+      tableMenu.setAttribute("aria-label", "Vehicle actions");
+      tableMenu.innerHTML = `<header class="stock-action-dialog-head">
+        <h2>Vehicle actions</h2>
+        <button class="admin-btn ghost" type="button" aria-label="Close vehicle actions">Close</button>
+      </header><div class="stock-action-list"></div>`;
+      tableMenu.querySelector("header button").addEventListener("click", () => closeTableMenu(true));
+      document.body.append(tableMenu);
+    }
+
+    const actionList = tableMenu.querySelector(".stock-action-list");
+    const buttons = actions.map(action => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "admin-btn ghost";
+      if (action.name === "Mark sold") button.classList.add("stock-menu-status-start");
+      button.textContent = action.label;
+      button.disabled = action.button.disabled;
+      button.addEventListener("click", () => {
+        closeTableMenu(true);
+        // Keep row-aware handlers and native popup activation on the original command.
+        action.button.click();
+      });
+      return button;
+    });
+    actionList.replaceChildren(...buttons);
+    tableMenuTrigger = trigger;
+    trigger.setAttribute("aria-expanded", "true");
+    tableMenu.hidden = false;
+    positionTableMenu();
+    tableMenu.querySelector("header button").focus({ preventScroll: true });
   }
 
   function installActions(row) {
@@ -104,6 +170,24 @@
 
     buttonRow.append(trigger);
 
+    const actions = buttons.map(button => {
+      const name = button.textContent.trim();
+      return { button, name, label: actionLabels.get(name) ?? name };
+    });
+    const aiIndex = actions.findIndex(action => action.name === "AI");
+    if (aiIndex !== -1 && actions.some(action => action.name === "PDI")) {
+      const [ai] = actions.splice(aiIndex, 1);
+      actions.splice(actions.findIndex(action => action.name === "PDI") + 1, 0, ai);
+    }
+    row.classList.add("stock-table-actions-ready");
+
+    if (!phone) {
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.setAttribute("aria-controls", "stockTableActionsMenu");
+      trigger.addEventListener("click", () => openTableMenu(trigger, actions));
+      return;
+    }
+
     const dialog = document.createElement("dialog");
     dialog.className = "stock-action-dialog";
     dialog.setAttribute("aria-label", "Vehicle actions");
@@ -114,23 +198,13 @@
     cell.append(dialog);
 
     const actionList = dialog.querySelector(".stock-action-list");
-    const actions = buttons.map(button => {
-      const name = button.textContent.trim();
-      return { button, name, label: actionLabels.get(name) ?? name };
-    });
     const phoneActions = actions.filter(action => !statusShortcuts.has(action.name));
-    const advert = actions.find(action => action.name === "AI");
-    const pdi = actions.find(action => action.name === "PDI");
-    actions.find(action => action.name === "Mark sold")?.button.classList.add("stock-menu-status-start");
     trigger.addEventListener("click", () => {
-      const visibleActions = phone ? phoneActions : actions;
-      for (const { button, name, label } of visibleActions) {
+      for (const { button, name, label } of phoneActions) {
         if (name !== label) button.textContent = label;
         actionList.append(button);
       }
-      if (advert && pdi) pdi.button.after(advert.button);
       dialog.showModal();
-      if (!phone) positionTableMenu(dialog, trigger);
       dialog.querySelector("form button").focus();
     });
 
@@ -140,6 +214,7 @@
     }, { capture: true });
 
     dialog.addEventListener("close", () => {
+      if (dialog.open) return;
       trigger.before(...buttons);
       for (const { button, name, label } of actions) {
         if (name === label) continue;
@@ -153,7 +228,6 @@
       if (event.clientX < bounds.left || event.clientX > bounds.right ||
           event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
     });
-    row.classList.add("stock-table-actions-ready");
   }
 
   function displayStatusOptions(row) {
@@ -232,6 +306,7 @@
 
   function syncStock() {
     if (!phone) {
+      if (tableMenuTrigger && !tableMenuTrigger.isConnected) closeTableMenu();
       for (const row of table.querySelectorAll("tr[data-id]")) installActions(row);
       return;
     }
@@ -247,11 +322,23 @@
   new MutationObserver(syncStock).observe(table, { childList: true });
   syncStock();
 
-  window.addEventListener("resize", () => {
-    if (phone) return;
-    const dialog = table.querySelector(".stock-action-dialog[open]");
-    if (dialog) positionTableMenu(dialog, dialog.parentElement.querySelector(".stock-mobile-actions"));
-  });
+  if (!phone) {
+    function dismissOutside(event) {
+      if (tableMenuTrigger && !tableMenu.contains(event.target) && !tableMenuTrigger.contains(event.target)) closeTableMenu();
+    }
+    document.addEventListener("pointerdown", dismissOutside, true);
+    document.addEventListener("focusin", dismissOutside);
+    document.addEventListener("keydown", event => {
+      if (!tableMenuTrigger || event.key !== "Escape") return;
+      event.preventDefault();
+      closeTableMenu(true);
+    });
+    document.addEventListener("scroll", event => {
+      if (tableMenuTrigger && !tableMenu.contains(event.target)) positionTableMenu();
+    }, true);
+    window.addEventListener("resize", positionTableMenu);
+    window.visualViewport?.addEventListener("resize", positionTableMenu);
+  }
   if (phone && window.visualViewport) {
     const updateKeyboard = () => {
       const editing = document.activeElement?.matches(".stock-mobile-selected input, .stock-mobile-selected textarea");

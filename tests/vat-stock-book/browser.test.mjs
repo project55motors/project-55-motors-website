@@ -80,7 +80,7 @@ async function blankAccounting(page) {
 async function stockAction(page,id,name) {
  const row=page.locator(`tr[data-id="${id}"]`);
  await row.getByRole('button',{name:'Actions',exact:true}).click();
- await row.getByRole('dialog',{name:'Vehicle actions'}).getByRole('button',{name,exact:true}).click();
+ await page.getByRole('dialog',{name:'Vehicle actions'}).getByRole('button',{name,exact:true}).click();
 }
 
 test('narrow PC and iPad windows keep the horizontal stock table',{skip:!enabled},async()=>{
@@ -100,6 +100,28 @@ test('narrow PC and iPad windows keep the horizontal stock table',{skip:!enabled
    }finally{await close();}
   }
  }finally{await browser.close();}
+});
+
+test('tablet Actions reopens outside the stock scroll area without a native modal',{skip:!enabled},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ const {page,calls,errors,close}=await setup(browser,{context:{viewport:{width:820,height:1180},hasTouch:true}});
+ try {
+  const trigger=page.locator('tr[data-id="recOld"]').getByRole('button',{name:'Actions',exact:true});
+  await page.locator('#stockView .admin-table-wrap').evaluate(el=>{el.scrollLeft=450;});
+  await page.evaluate(()=>{HTMLDialogElement.prototype.showModal=undefined;});
+  await trigger.tap();
+  const menu=page.getByRole('dialog',{name:'Vehicle actions'});
+  await menu.waitFor();
+  assert.equal(await menu.evaluate(el=>el.parentElement===document.body),true);
+  assert.equal(await menu.locator('.stock-action-list button').count(),7);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+  assert.equal(await trigger.evaluate(el=>document.activeElement===el),true);
+  await trigger.evaluate(el=>{el.click();el.click();el.click();});
+  assert.equal(await menu.locator('.stock-action-list button').count(),7);
+  assert.deepEqual(errors,[]);
+  assert.equal(calls.some(c=>c.method==='POST'),false);
+ }finally{await close();await browser.close();}
 });
 
 test('real Chromium: old-stock Sold action opens blank accounting form without updating Cars',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{

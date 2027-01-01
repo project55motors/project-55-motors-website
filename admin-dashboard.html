@@ -825,14 +825,16 @@ fieldset[id]{scroll-margin-top:15px}
     box-shadow: none;
     font-size: 13px;
   }
-  #stockView.stock-table-ready #stockTable .stock-action-dialog[open] {
+  #stockTableActionsMenu[hidden] { display: none; }
+  #stockTableActionsMenu:not([hidden]) {
     position: fixed;
     inset: auto;
     top: var(--stock-menu-top, 12px);
     right: var(--stock-menu-right, 12px);
+    z-index: 100;
     display: block;
-    width: min(264px, calc(100vw - 24px));
-    max-height: min(440px, calc(100dvh - var(--stock-menu-top, 12px) - 12px));
+    width: min(264px, var(--stock-menu-max-width, calc(100vw - 24px)));
+    max-height: var(--stock-menu-max-height, min(440px, calc(100dvh - 24px)));
     margin: 0;
     padding: 10px;
     overflow-y: auto;
@@ -843,25 +845,24 @@ fieldset[id]{scroll-margin-top:15px}
     color: #eef3fc;
     box-shadow: 0 12px 35px #030710b0;
   }
-  #stockView.stock-table-ready .stock-action-dialog::backdrop { background: transparent; }
-  #stockView.stock-table-ready .stock-action-dialog-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 0 3px 6px; }
-  #stockView.stock-table-ready .stock-action-dialog-head h2 { margin: 0; font-size: 15px; }
-  #stockView.stock-table-ready .stock-action-list { display: grid; }
-  #stockView.stock-table-ready .stock-action-dialog .admin-btn {
+  #stockTableActionsMenu .stock-action-dialog-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 0 3px 6px; }
+  #stockTableActionsMenu .stock-action-dialog-head h2 { margin: 0; font-size: 15px; }
+  #stockTableActionsMenu .stock-action-list { display: grid; }
+  #stockTableActionsMenu .admin-btn {
     min-height: 36px;
     padding: 6px 8px;
     border-radius: 7px;
     box-shadow: none;
     font-size: 13px;
   }
-  #stockView.stock-table-ready .stock-action-list .admin-btn {
-    border-color: transparent transparent var(--stock-pinned-edge);
+  #stockTableActionsMenu .stock-action-list .admin-btn {
+    border-color: transparent transparent rgba(255,255,255,.13);
     background: transparent;
     text-align: left;
   }
-  #stockView.stock-table-ready .stock-action-list .stock-menu-status-start { margin-top: 6px; }
-  #stockView.stock-table-ready .stock-action-list .admin-btn:hover { background: #21334e; }
-  #stockView.stock-table-ready .stock-action-list .admin-btn:last-child { border-bottom-color: transparent; }
+  #stockTableActionsMenu .stock-action-list .stock-menu-status-start { margin-top: 6px; }
+  #stockTableActionsMenu .stock-action-list .admin-btn:hover { background: #21334e; }
+  #stockTableActionsMenu .stock-action-list .admin-btn:last-child { border-bottom-color: transparent; }
 
   @media (max-width: 560px) {
     #stockView.stock-table-ready .admin-table :is(th, td):is(.col-photo, .col-make, .col-actions) {
@@ -873,7 +874,7 @@ fieldset[id]{scroll-margin-top:15px}
 
   @media (any-pointer: coarse) {
     #stockView.stock-table-ready .stock-table-actions-ready :is(.stock-row-primary, .stock-mobile-actions),
-    #stockView.stock-table-ready .stock-action-dialog .admin-btn { min-height: 44px; }
+    #stockTableActionsMenu .admin-btn { min-height: 44px; }
   }
 </style>
 </head>
@@ -1263,6 +1264,6 @@ fieldset[id]{scroll-margin-top:15px}
 
 <script src="/vendor/jspdf.umd.min.js?v=3.0.4" defer></script>
 <script src="/admin-dashboard.js?v=purchase-scan-3" defer></script>
-<script src="/admin-stock-mobile.js?v=4" defer></script>
+<script src="/admin-stock-mobile.js?v=5" defer></script>
 </body>
 </html>
