@@ -73,11 +73,18 @@ async function blankAccounting(page) {
  assert.deepEqual(values,{purchaseDate:'',purchasePrice:'',purchaseClass:'',supplierType:'',supplierName:'',saleDate:'',salePrice:'',salesInvoice:'',buyerName:''});
 }
 
+async function stockAction(page,id,name) {
+ const row=page.locator(`tr[data-id="${id}"]`);
+ await row.getByRole('button',{name:'Actions',exact:true}).click();
+ await row.getByRole('dialog',{name:'Vehicle actions'}).getByRole('button',{name,exact:true}).click();
+}
+
 test('real Chromium: old-stock Sold action opens blank accounting form without updating Cars',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
  const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
  const {page,calls,errors,close}=await setup(browser);
  try {
-  await page.locator('tr[data-id="recOld"] button', {hasText:'Mark sold'}).click();
+  assert.deepEqual(await page.locator('tr[data-id="recOld"] td.col-actions').getByRole('button').allTextContents(),['Save','Actions']);
+  await stockAction(page,'recOld','Mark sold');
   await page.waitForSelector('#vatDialog[open]');
   assert.equal(await page.locator('#vat-section-Sale').isVisible(),true);
   assert.equal(await page.locator('[name="registration"]').inputValue(),'OLD 123');
@@ -174,7 +181,7 @@ test('real Chromium: verified historical review leaves VAT screen and exports, a
   assert.match(exported,/Stock number/);
   assert.doesNotMatch(exported,/HIST-22|2026-10-22|Example recovered vehicle|SOLD 456/);
   await page.locator('.admin-tab[data-view="stock"]').click();
-  await page.locator('tr[data-id="recSold"] button').filter({hasText:/^Accounts$/}).click();
+  await stockAction(page,'recSold','Accounts');
   await page.waitForSelector('#vatHistoryDialog[open]');
   await page.waitForSelector('#vatHistoricalOutcome:not([hidden])');
   assert.match(await page.locator('#vatHistoricalFacts').textContent(),/2026-10-22/);
@@ -202,7 +209,7 @@ test('real Chromium: enrollment then rejected sale preserves typed fields and su
  const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
  const {page,calls,errors,close}=await setup(browser);
  try {
-  await page.locator('tr[data-id="recSold"] button').filter({hasText:/^Accounts$/}).click();
+  await stockAction(page,'recSold','Accounts');
   await page.waitForSelector('#vatDialog[open]');
   await page.evaluate(data=>{
    for(const [key,value]of Object.entries({...data,buyerName:'Test buyer',buyerAddress:'2 Example Street',saleDate:'2026-12-05',salePrice:'7000.00',saleEvidence:'Retained test sale invoice',saleConfirmed:true})) {
@@ -266,9 +273,7 @@ test('Scan document on an existing stock row preserves manual data and requires 
   await page.setViewportSize({width:820,height:1180});
   page.setDefaultTimeout(5000);
   assert.equal(await page.locator('tr[data-id="recSold"]').getByRole('button',{name:'Scan document',includeHidden:true}).count(),0);
-  await page.locator('.stock-mobile-card[data-id="recOld"]').click();
-  await page.locator('tr[data-id="recOld"] .stock-mobile-actions').click();
-  await page.locator('dialog.stock-action-dialog').getByRole('button',{name:'Scan document'}).click();
+  await stockAction(page,'recOld','Scan document');
   await page.getByLabel('Vehicle document').setInputFiles({name:'purchase.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
   await page.getByText('Send to OpenAI & read',{exact:true}).click();
   await page.getByText('Fill selected fields',{exact:true}).click();
@@ -293,11 +298,10 @@ test('BCA review requires verified registration and matching VIN before draft tr
    if(path==='/api/vat/car/recOld')return {body:{vehicle:{...cars[0],vin,VIN:vin,Registration:'AB12 CDE'},record:null}};
    if(path==='/api/document-draft')return {body:{draft:{registration:'PR9L5J',vin,hammer:'100',fees:'25',purchasePrice:'125',supplierName:'BCA',supplierStockNo:'ACCOUNT/TEST',vehicleLine:'PR9L5J/U048PR AB12 CDE Test vehicle',purchaseInvoice:'REF55'}}};
   }});
-  await page.setViewportSize({width:820,height:1180});
+  await page.setViewportSize({width:390,height:844});
   page.setDefaultTimeout(5000);
   await page.locator('.stock-mobile-card[data-id="recOld"]').click();
-  await page.locator('tr[data-id="recOld"] .stock-mobile-actions').click();
-  await page.locator('dialog.stock-action-dialog').getByRole('button',{name:'Scan document'}).click();
+  await stockAction(page,'recOld','Scan document');
   await page.getByLabel('Vehicle document').setInputFiles({name:'purchase.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
   await page.getByText('Send to OpenAI & read',{exact:true}).click();
   const apply=page.getByText('Fill selected fields',{exact:true});

@@ -9,7 +9,7 @@
   const filter = document.getElementById("stockMobileFilter");
   const title = document.getElementById("stockMobileTitle");
   const badge = document.getElementById("stockMobileStatus");
-  const layout = window.matchMedia("(max-width: 960px)");
+  const layout = window.matchMedia("(max-width: 767px), (max-width: 960px) and (orientation: landscape)");
   const tableHeadings = Array.from(table.closest("table").tHead.rows[0].cells);
   const sectionHeadings = new Map([
     ["col-make", "Vehicle identity"],
@@ -20,6 +20,8 @@
   const actionLabels = new Map([
     ["PDI", "PDI checklist"],
     ["AI", "Generate AI advert copy"],
+    ["Inactive", "Mark inactive"],
+    ["Revert", "Mark available"],
   ]);
   let selectedId = null;
   let listScroll = 0;
@@ -68,7 +70,23 @@
     }).join("") || '<p class="stock-mobile-empty">No vehicles match your search and status filter.</p>';
   }
 
+  function positionTableMenu(dialog, trigger) {
+    const edge = 12;
+    const gap = 8;
+    const anchor = trigger.getBoundingClientRect();
+    dialog.style.removeProperty("--stock-menu-top");
+    dialog.style.removeProperty("--stock-menu-right");
+    const menu = dialog.getBoundingClientRect();
+    const { clientWidth, clientHeight } = document.documentElement;
+    const below = anchor.bottom + gap;
+    const top = below + menu.height <= clientHeight - edge ? below : anchor.top - menu.height - gap;
+    const right = Math.min(clientWidth - anchor.right, clientWidth - menu.width - edge);
+    dialog.style.setProperty("--stock-menu-top", `${Math.max(edge, top)}px`);
+    dialog.style.setProperty("--stock-menu-right", `${Math.max(edge, right)}px`);
+  }
+
   function installActions(row) {
+    if (row.classList.contains("stock-table-actions-ready")) return;
     const cell = row.querySelector(".col-actions");
     const buttonRow = cell.firstElementChild;
     const [primary, ...buttons] = Array.from(buttonRow.querySelectorAll("button"));
@@ -92,18 +110,23 @@
     cell.append(dialog);
 
     const actionList = dialog.querySelector(".stock-action-list");
-    const actions = buttons.flatMap(button => {
+    const actions = buttons.map(button => {
       const name = button.textContent.trim();
-      return statusShortcuts.has(name) ? [] : [{ button, name, label: actionLabels.get(name) ?? name }];
+      return { button, name, label: actionLabels.get(name) ?? name };
     });
+    const phoneActions = actions.filter(action => !statusShortcuts.has(action.name));
     const advert = actions.find(action => action.name === "AI");
+    const pdi = actions.find(action => action.name === "PDI");
+    actions.find(action => action.name === "Mark sold")?.button.classList.add("stock-menu-status-start");
     trigger.addEventListener("click", () => {
-      for (const { button, name, label } of actions) {
+      const visibleActions = layout.matches ? phoneActions : actions;
+      for (const { button, name, label } of visibleActions) {
         if (name !== label) button.textContent = label;
         actionList.append(button);
       }
-      if (advert) actionList.append(advert.button);
+      if (advert && pdi) pdi.button.after(advert.button);
       dialog.showModal();
+      if (!layout.matches) positionTableMenu(dialog, trigger);
       dialog.querySelector("form button").focus();
     });
 
@@ -126,6 +149,7 @@
       if (event.clientX < bounds.left || event.clientX > bounds.right ||
           event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
     });
+    row.classList.add("stock-table-actions-ready");
   }
 
   function displayStatusOptions(row) {
@@ -205,6 +229,9 @@
   function syncStock() {
     filter.value = stockFilter;
     renderList();
+    if (!layout.matches) {
+      for (const row of table.querySelectorAll("tr[data-id]")) installActions(row);
+    }
     if (!selectedId) return;
     const row = stockRow(selectedId);
     if (row) showRow(row);
@@ -215,9 +242,15 @@
   new MutationObserver(syncStock).observe(table, { childList: true });
   syncStock();
 
-  layout.addEventListener("change", event => {
-    if (!event.matches) table.querySelector(".stock-action-dialog[open]")?.close();
+  layout.addEventListener("change", () => {
+    table.querySelector(".stock-action-dialog[open]")?.close();
     for (const row of table.rows) displayStatusOptions(row);
+    syncStock();
+  });
+  window.addEventListener("resize", () => {
+    if (layout.matches) return;
+    const dialog = table.querySelector(".stock-action-dialog[open]");
+    if (dialog) positionTableMenu(dialog, dialog.parentElement.querySelector(".stock-mobile-actions"));
   });
   if (window.visualViewport) {
     const updateKeyboard = () => {
@@ -227,5 +260,5 @@
     window.visualViewport.addEventListener("resize", updateKeyboard);
     table.addEventListener("focusout", () => requestAnimationFrame(updateKeyboard));
   }
-  stockView.classList.add("stock-mobile-ready");
+  stockView.classList.add("stock-mobile-ready", "stock-table-ready");
 })();
