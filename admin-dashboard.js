@@ -2315,23 +2315,61 @@ function checkDocument(kind, draft, current) {
   }
   return errors;
 }
+
+async function prepareDocumentPhoto(photo, limit) {
+  if (['image/jpeg', 'image/png'].includes(photo.type) && photo.size <= limit) return photo;
+
+  const source = URL.createObjectURL(photo);
+  const image = new Image();
+  try {
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = reject;
+      image.src = source;
+    });
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { alpha: false });
+    for (const [maxSide, quality] of [[3200, 0.90], [2400, 0.85]]) {
+      const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      context.fillStyle = 'white';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (jpeg?.type === 'image/jpeg' && jpeg.size && jpeg.size <= limit) return jpeg;
+    }
+    throw Error('Could not fit the photo within the upload limit.');
+  } finally {
+    URL.revokeObjectURL(source);
+  }
+}
+
 function documentAssistant(kind, adding=false) {
   if(kind!=='purchase')return;
+  const maxBytes=5*1024*1024;
+  const fileTypes=['application/pdf','image/jpeg','image/png'];
+  const fileHelp='Choose a PDF, JPEG or PNG file up to about 5 MB.';
+  const mobileCamera=/\b(?:iPhone|iPad|iPod|Android)\b/i.test(navigator.userAgent) ||
+    (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   const modal=document.createElement('dialog');
   modal.style.cssText='width:min(900px,94vw);box-sizing:border-box;max-height:90dvh;overflow:auto;background:#101b30;color:#eef5ff;border:1px solid #475974;border-radius:16px;padding:22px';
-  modal.innerHTML='<h2></h2><p>Upload a purchase receipt or invoice to fill in the vehicle and purchase details, or enter them manually.</p>'+
-    '<p>PDF, JPEG or PNG · up to 5 MiB. Reading sends the entire file, including personal details, to the OpenAI API. Only send documents you are authorised to share. Keep the original separately.</p>'+
-    '<input type="file" aria-label="Vehicle document" accept="application/pdf,image/jpeg,image/png" style="max-width:100%">'+
-    '<p role="status"></p><div style="display:flex;gap:16px;flex-wrap:wrap"><div style="flex:1 1 280px;min-width:0"></div><div style="flex:1 1 280px;overflow-wrap:anywhere"></div></div>'+
+  modal.innerHTML='<h2></h2><p>Scan a purchase receipt or invoice to fill in vehicle and purchase details, or enter them manually.</p>'+
+    '<p>'+fileHelp+' Sending shares the selected document, including personal details, with the OpenAI API. Only send documents you are authorised to share. Keep the original separately.</p>'+
+    '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">'+
+    (mobileCamera?'<button class="admin-btn" type="button" data-document-camera style="min-height:44px">Take photo</button><input type="file" aria-label="Document camera" accept="image/*" capture="environment" hidden>':'')+
+    '<input type="file" aria-label="Vehicle document" accept="'+fileTypes.join(',')+'" style="max-width:100%"></div>'+
+    '<p role="status"></p><div data-document-result style="display:flex;gap:16px;flex-wrap:wrap"><div style="flex:1 1 280px;min-width:0"></div><div style="flex:1 1 280px;overflow-wrap:anywhere"></div></div>'+
     '<footer style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px"><button class="admin-btn primary">Send to OpenAI & read</button><button class="admin-btn primary" hidden>Fill selected fields</button><button class="admin-btn">Enter manually</button></footer>';
-  const close=document.createElement('button');close.className='admin-btn';close.textContent='Cancel';close.onclick=()=>modal.close();modal.querySelector('footer').append(close);
-  const [read,apply,manual]=modal.querySelectorAll('button');
-  const file=modal.querySelector('input'), note=modal.querySelector('[role=status]');
   const footer=modal.querySelector('footer');
-  footer.style.cssText='position:sticky;bottom:-22px;background:#101b30;padding:12px 0;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #475974;z-index:2';
+  const [read,apply,manual]=footer.querySelectorAll('button');
+  const close=document.createElement('button');close.className='admin-btn';close.textContent='Cancel';close.onclick=()=>modal.close();footer.append(close);
+  const file=modal.querySelector('input[type=file]:not([capture])'), camera=modal.querySelector('input[capture]');
+  const takePhoto=modal.querySelector('[data-document-camera]'), note=modal.querySelector('[role=status]');
+  footer.style.cssText='position:sticky;bottom:-22px;background:#101b30;margin-top:16px;padding:12px 0;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #475974;z-index:2';
   note.style.cssText='width:100%;margin:0;font-size:14px;line-height:1.4';
   footer.prepend(note);
-  const [preview,review]=modal.querySelector('div').children;
+  const [preview,review]=modal.querySelector('[data-document-result]').children;
   modal.querySelector('h2').textContent='Purchase receipt or invoice';
   const field=k=>vatForm.elements.namedItem(k);
   const current=adding?{}:vatCollect();
@@ -2339,38 +2377,72 @@ function documentAssistant(kind, adding=false) {
     modal.querySelector('h2').textContent='Scan document · '+(current.registration||current.description||'Purchase');
     modal.querySelector('p').textContent='Select a purchase receipt or invoice. Only empty fields can be filled. Review your changes before saving.';
   }
-  let url, choices=[];
+  let url, selectedDocument, choices=[];
   const cancel=new AbortController();
   modal.onclose=()=>{cancel.abort();if(url)URL.revokeObjectURL(url);modal.remove();};
   manual.onclick=()=>{modal.close();if(adding)beginVatPurchase({Status:'In_prep'});};
-  file.onchange=()=>{
-    if(url)URL.revokeObjectURL(url);
+  const disableSources=disabled=>{
+    file.disabled=disabled;
+    if(takePhoto)takePhoto.disabled=camera.disabled=disabled;
+  };
+  async function selectDocument(documentFile, fromCamera=false) {
+    if(!documentFile)return;
+    if(url){URL.revokeObjectURL(url);url=null;}
+    selectedDocument=null;
     read.hidden=false;review.oninput=null;
     review.replaceChildren();preview.replaceChildren();apply.hidden=true;read.disabled=true;
-    const f=file.files[0];
-    if(!f || !f.size || f.size>5242880 || !['application/pdf','image/jpeg','image/png'].includes(f.type)){
-      note.textContent='Choose a PDF, JPEG or PNG up to 5 MiB.';return;
+    note.style.color='';
+    if(!documentFile.size || (!fromCamera && (documentFile.size>maxBytes || !fileTypes.includes(documentFile.type)))){
+      note.textContent=fileHelp;return;
     }
+    let f=documentFile;
+    if(fromCamera){
+      disableSources(true);
+      note.textContent='Preparing photo…';
+      try {
+        f=await prepareDocumentPhoto(documentFile,maxBytes);
+      } catch {
+        note.textContent='Could not prepare this photo. Take another or choose a JPEG, PNG or PDF.';
+        return;
+      } finally {
+        disableSources(false);
+      }
+      if(!modal.open)return;
+    }
+    selectedDocument=f;
     url=URL.createObjectURL(f);
     const pdf=f.type==='application/pdf';
     const view=document.createElement(pdf?'iframe':'img');
     if(pdf)view.setAttribute('sandbox','');
-    view.src=url;view.title='Original document';view.style.cssText='width:100%;height:48vh;object-fit:contain;border:0';
+    const label=fromCamera?'Document photo':'Original document';
+    view.src=url;view.title=label;if(!pdf)view.alt=label;view.style.cssText='width:100%;height:48vh;object-fit:contain;border:0';
     const link=document.createElement('a');
-    link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open original separately';link.style.color='#95ccff';
-    preview.append(view,link);read.disabled=false;note.textContent='Check that the original is legible before sending.';
-  };
+    link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.textContent=fromCamera?'Open photo separately':'Open original separately';link.style.color='#95ccff';
+    preview.append(view,link);read.disabled=false;note.textContent=fromCamera?'Check that the photo is legible before sending.':'Check that the original is legible before sending.';
+  }
+  file.onchange=()=>selectDocument(file.files[0]);
+  if(takePhoto){
+    takePhoto.onclick=()=>camera.click();
+    camera.onchange=()=>{
+      const photo=camera.files[0];
+      if(!photo)return;
+      camera.value=file.value='';
+      selectDocument(photo,true);
+    };
+  }
   read.disabled=true;
   read.onclick=async()=>{
-    file.disabled=read.disabled=true;apply.hidden=true;choices=[];review.replaceChildren();
+    if(!selectedDocument)return;
+    disableSources(true);read.disabled=true;apply.hidden=true;choices=[];review.replaceChildren();
     note.textContent='Reading document…';
     try {
       const encoded=await new Promise((resolve,reject)=>{
         const reader=new FileReader();reader.onload=()=>resolve(reader.result);
-        reader.onerror=()=>reject(Error('File unavailable.'));reader.readAsDataURL(file.files[0]);
+        reader.onerror=()=>reject(Error('File unavailable.'));reader.readAsDataURL(selectedDocument);
       });
       const r=await fetch('/api/document-draft',{method:'POST',credentials:'same-origin',signal:cancel.signal,
         headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,file:encoded})});
+      if(r.status===413)throw Error(fileHelp);
       const out=await r.json();
       if(!r.ok || !out.draft)throw Error(out.error||'Reading unavailable. Use manual entry.');
       const raw=out.draft, d={...raw};
@@ -2462,7 +2534,7 @@ function documentAssistant(kind, adding=false) {
       apply.hidden=false;read.hidden=true;refresh();
       modal.scrollTop=0;
     } catch(e){note.textContent=e.message;}
-    finally{file.disabled=read.disabled=false;}
+    finally{disableSources(false);read.disabled=false;}
   };
   apply.onclick=()=>{
     review.oninput?.();if(apply.disabled)return;
