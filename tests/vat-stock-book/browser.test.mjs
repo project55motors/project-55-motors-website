@@ -9,8 +9,12 @@ import path from 'node:path';
 // suite cannot reach Airtable, OpenAI, the production site, or any live record.
 // Install Playwright and a Chromium browser to run it on another machine.
 const require=createRequire(import.meta.url);
-let chromium;
-try { ({chromium}=require('playwright')); } catch {}
+let chromium,iphone;
+try {
+ const playwright=require('playwright');
+ chromium=playwright.chromium;
+ iphone=playwright.devices['iPhone 13'];
+} catch {}
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const executable=process.env.CHROMIUM_PATH||'/usr/bin/chromium';
 let hasBrowser=false;
@@ -24,7 +28,7 @@ const cars=[
 const purchase={purchaseDate:'2026-09-10',purchaseClass:'margin',supplierType:'private',supplierName:'Test seller',supplierAddress:'1 Example Street',purchaseInvoice:'TEST-P-1',purchaseEvidence:'Test fixture invoice',purchasePrice:'6000.00',purchaseInvoiceChecked:true,eligibilityConfirmed:true};
 
 async function setup(browser,options={}) {
- const context=await browser.newContext();
+ const context=await browser.newContext(options.context);
  const page=await context.newPage();
  const calls=[], errors=[], dialogs=[];
  page.on('pageerror',e=>errors.push(e.message));
@@ -64,7 +68,7 @@ async function setup(browser,options={}) {
   return route.fulfill({status:200,body:'',contentType:p.endsWith('.js')?'text/javascript':'text/plain'});
  });
  await page.goto('https://vat-workflow.test/admin-dashboard.html');
- await page.waitForSelector('#stockTable tr[data-id="recOld"]');
+ await page.waitForSelector('#stockTable tr[data-id="recOld"]',{state:'attached'});
  return {page,calls,errors,dialogs,close:()=>context.close()};
 }
 
@@ -78,6 +82,25 @@ async function stockAction(page,id,name) {
  await row.getByRole('button',{name:'Actions',exact:true}).click();
  await row.getByRole('dialog',{name:'Vehicle actions'}).getByRole('button',{name,exact:true}).click();
 }
+
+test('narrow PC and iPad windows keep the horizontal stock table',{skip:!enabled},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ const viewport={width:390,height:844};
+ const iPadUserAgent='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+ try {
+  for(const context of [{viewport},{viewport,userAgent:iPadUserAgent,isMobile:true,hasTouch:true}]) {
+   const {page,close}=await setup(browser,{context});
+   try {
+    await page.locator('#stockView.stock-table-ready').waitFor();
+    assert.equal(await page.locator('#stockMobileList').isVisible(),false);
+    const wrap=page.locator('#stockView .admin-table-wrap');
+    assert(await wrap.evaluate(el=>el.scrollWidth>el.clientWidth));
+    await wrap.evaluate(el=>{el.scrollLeft=250;});
+    assert(await wrap.evaluate(el=>el.scrollLeft>0));
+   }finally{await close();}
+  }
+ }finally{await browser.close();}
+});
 
 test('real Chromium: old-stock Sold action opens blank accounting form without updating Cars',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
  const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
@@ -294,11 +317,10 @@ test('BCA review requires verified registration and matching VIN before draft tr
  const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
  try{
   const vin='ABC12345678901234';
-  const {page,calls,errors}=await setup(browser,{api:({path})=>{
+  const {page,calls,errors}=await setup(browser,{context:iphone,api:({path})=>{
    if(path==='/api/vat/car/recOld')return {body:{vehicle:{...cars[0],vin,VIN:vin,Registration:'AB12 CDE'},record:null}};
    if(path==='/api/document-draft')return {body:{draft:{registration:'PR9L5J',vin,hammer:'100',fees:'25',purchasePrice:'125',supplierName:'BCA',supplierStockNo:'ACCOUNT/TEST',vehicleLine:'PR9L5J/U048PR AB12 CDE Test vehicle',purchaseInvoice:'REF55'}}};
   }});
-  await page.setViewportSize({width:390,height:844});
   page.setDefaultTimeout(5000);
   await page.locator('.stock-mobile-card[data-id="recOld"]').click();
   await stockAction(page,'recOld','Scan document');

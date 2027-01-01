@@ -9,7 +9,11 @@
   const filter = document.getElementById("stockMobileFilter");
   const title = document.getElementById("stockMobileTitle");
   const badge = document.getElementById("stockMobileStatus");
-  const layout = window.matchMedia("(max-width: 767px), (max-width: 960px) and (orientation: landscape)");
+  const phoneStyles = document.getElementById("stockPhoneStyles");
+  // Narrow iPad and desktop windows still use the table.
+  const phone = Boolean(phoneStyles) && (/\b(?:iPhone|iPod)\b|\bAndroid\b.*\bMobile\b/i.test(navigator.userAgent) ||
+    ["iPhone", "iPod"].includes(navigator.platform));
+  if (phone) phoneStyles.media = "all";
   const tableHeadings = Array.from(table.closest("table").tHead.rows[0].cells);
   const sectionHeadings = new Map([
     ["col-make", "Vehicle identity"],
@@ -119,14 +123,14 @@
     const pdi = actions.find(action => action.name === "PDI");
     actions.find(action => action.name === "Mark sold")?.button.classList.add("stock-menu-status-start");
     trigger.addEventListener("click", () => {
-      const visibleActions = layout.matches ? phoneActions : actions;
+      const visibleActions = phone ? phoneActions : actions;
       for (const { button, name, label } of visibleActions) {
         if (name !== label) button.textContent = label;
         actionList.append(button);
       }
       if (advert && pdi) pdi.button.after(advert.button);
       dialog.showModal();
-      if (!layout.matches) positionTableMenu(dialog, trigger);
+      if (!phone) positionTableMenu(dialog, trigger);
       dialog.querySelector("form button").focus();
     });
 
@@ -155,7 +159,7 @@
   function displayStatusOptions(row) {
     for (const option of row.querySelectorAll("td.col-status select option[value]")) {
       const label = statusLabel(option.value);
-      if (label !== option.value) option.textContent = layout.matches ? label : option.value;
+      if (label !== option.value) option.textContent = label;
     }
   }
 
@@ -227,11 +231,12 @@
   });
 
   function syncStock() {
+    if (!phone) {
+      for (const row of table.querySelectorAll("tr[data-id]")) installActions(row);
+      return;
+    }
     filter.value = stockFilter;
     renderList();
-    if (!layout.matches) {
-      for (const row of table.querySelectorAll("tr[data-id]")) installActions(row);
-    }
     if (!selectedId) return;
     const row = stockRow(selectedId);
     if (row) showRow(row);
@@ -242,17 +247,12 @@
   new MutationObserver(syncStock).observe(table, { childList: true });
   syncStock();
 
-  layout.addEventListener("change", () => {
-    table.querySelector(".stock-action-dialog[open]")?.close();
-    for (const row of table.rows) displayStatusOptions(row);
-    syncStock();
-  });
   window.addEventListener("resize", () => {
-    if (layout.matches) return;
+    if (phone) return;
     const dialog = table.querySelector(".stock-action-dialog[open]");
     if (dialog) positionTableMenu(dialog, dialog.parentElement.querySelector(".stock-mobile-actions"));
   });
-  if (window.visualViewport) {
+  if (phone && window.visualViewport) {
     const updateKeyboard = () => {
       const editing = document.activeElement?.matches(".stock-mobile-selected input, .stock-mobile-selected textarea");
       stockView.classList.toggle("stock-mobile-keyboard", editing && window.innerHeight - window.visualViewport.height > 120);
@@ -260,5 +260,5 @@
     window.visualViewport.addEventListener("resize", updateKeyboard);
     table.addEventListener("focusout", () => requestAnimationFrame(updateKeyboard));
   }
-  stockView.classList.add("stock-mobile-ready", "stock-table-ready");
+  stockView.classList.add(phone ? "stock-mobile-ready" : "stock-table-ready");
 })();
