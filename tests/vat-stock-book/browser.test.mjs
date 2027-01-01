@@ -352,6 +352,7 @@ test('Scan document on an existing stock row preserves manual data and requires 
   page.setDefaultTimeout(5000);
   assert.equal(await page.locator('tr[data-id="recSold"]').getByRole('button',{name:'Scan document',includeHidden:true}).count(),0);
   await stockAction(page,'recOld','Scan document');
+  assert.equal(await page.getByRole('button',{name:'Take photo'}).count(),0);
   await page.getByLabel('Vehicle document').setInputFiles({name:'purchase.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
   await page.getByText('Send to OpenAI & read',{exact:true}).click();
   await page.getByText('Fill selected fields',{exact:true}).click();
@@ -368,6 +369,55 @@ test('Scan document on an existing stock row preserves manual data and requires 
  }finally{await browser.close()}
 });
 
+test('iPad camera photos are prepared and previewed locally before the explicit Send',{skip:!enabled},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ const maxBytes=5*1024*1024;
+ const {page,calls,errors,close}=await setup(browser,{
+  context:{viewport:{width:1024,height:768},hasTouch:true,isMobile:true},
+  api:({path})=>path==='/api/document-draft'?{body:{draft:{registration:'OLD123',purchaseInvoice:'CAMERA-TEST'}}}:undefined,
+ });
+ try {
+  await page.evaluate(()=>Object.defineProperties(navigator,{
+   platform:{value:'MacIntel'},maxTouchPoints:{value:5},
+  }));
+  await stockAction(page,'recOld','Scan document');
+  const send=page.getByRole('button',{name:'Send to OpenAI & read'});
+  const camera=page.locator('input[type=file][capture="environment"]');
+  const takePhoto=page.getByRole('button',{name:'Take photo'});
+  assert.equal(await camera.getAttribute('accept'),'image/*');
+  await page.getByText(/up to about 5 MB/).waitFor();
+  const chooserEvent=page.waitForEvent('filechooser');
+  await takePhoto.click();
+  const chooser=await chooserEvent;
+  assert.equal(await chooser.element().getAttribute('capture'),'environment');
+  await chooser.setFiles({name:'unreadable.heic',mimeType:'image/heic',buffer:Buffer.from('unreadable')});
+  await page.getByText(/Could not prepare this photo/).waitFor();
+  assert(await send.isDisabled());
+  assert(await takePhoto.isEnabled());
+
+  const data=await page.evaluate(()=>{
+   const canvas=document.createElement('canvas');
+   canvas.width=3600;
+   canvas.height=400;
+   return canvas.toDataURL('image/jpeg').split(',')[1];
+  });
+  // Trailing padding makes the JPEG exceed the limit without a large test fixture.
+  const largePhoto=Buffer.concat([Buffer.from(data,'base64'),Buffer.alloc(maxBytes)]);
+  await camera.setInputFiles({name:'capture.jpg',mimeType:'image/jpeg',buffer:largePhoto});
+  const photo=page.getByRole('img',{name:'Document photo'});
+  await photo.waitFor();
+  assert.equal(await photo.evaluate(async img=>{await img.decode();return img.naturalWidth;}),3200);
+  assert.equal(calls.some(c=>c.method==='POST'),false);
+  await send.click();
+  await page.getByRole('button',{name:'Fill selected fields'}).waitFor();
+  const uploads=calls.filter(c=>c.method==='POST');
+  assert.deepEqual(uploads.map(c=>c.path),['/api/document-draft']);
+  assert.match(uploads[0].body.file,/^data:image\/jpeg;base64,\/9j\//);
+  assert(Buffer.from(uploads[0].body.file.split(',')[1],'base64').length<=maxBytes);
+  assert.deepEqual(errors,[]);
+ }finally{await close();await browser.close();}
+});
+
 test('BCA review requires verified registration and matching VIN before draft transfer',{skip:!enabled},async()=>{
  const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
  try{
@@ -379,6 +429,7 @@ test('BCA review requires verified registration and matching VIN before draft tr
   page.setDefaultTimeout(5000);
   await page.locator('.stock-mobile-card[data-id="recOld"]').click();
   await stockAction(page,'recOld','Scan document');
+  await page.getByRole('button',{name:'Take photo'}).waitFor();
   await page.getByLabel('Vehicle document').setInputFiles({name:'purchase.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
   await page.getByText('Send to OpenAI & read',{exact:true}).click();
   const apply=page.getByText('Fill selected fields',{exact:true});
