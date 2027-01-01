@@ -1,4 +1,7 @@
 export default {
+  async scheduled(controller, env) {
+    await p55SyncDailyAnalytics(env, controller.scheduledTime);
+  },
   async fetch(req, env) {
     const url = new URL(req.url);
     const path = url.pathname;
@@ -1979,4 +1982,166 @@ async function readStockDocument(req, env, json) {
     }
     return json({draft});
   } catch { return json({error:'Could not read this document. Try a clearer copy or enter manually.'},502); }
+}
+
+
+/* ---------- Scheduled website analytics export ----------
+ * Reads only the existing UTC aggregate keys in TRAFFIC_KV.
+ * Writes one idempotent daily summary to a dedicated Airtable table.
+ * No new HTTP route, public data endpoint, or change to staff authentication.
+ */
+const P55_ANALYTICS_WINDOW_DAYS = 60;
+const P55_ANALYTICS_BATCH_SIZE = 10;
+const P55_ANALYTICS_ACTIONS = new Set([
+  "vehicle_video_play", "vehicle_enquire_click", "footer_legal_click",
+  "footer_nav_click", "stock_cta_click", "call_click", "phone_click",
+  "whatsapp_click", "email_click", "enquiry_click", "finance_click",
+  "directions_click", "vehicle_view_click", "vehicle_share_click",
+  "vehicle_gallery_click", "vehicle_finance_click", "vehicle_call_click",
+  "vehicle_whatsapp_click", "vehicle_email_click", "contact_click",
+  "call", "phone", "whatsapp", "email", "enquiry", "finance", "video", "video_play", "directions"
+]);
+
+function p55AnalyticsCount(value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid analytics count.");
+  return value;
+}
+
+function p55AnalyticsAggregate(raw, day, requiredMap) {
+  if (raw == null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw) || raw.day !== day ||
+      !raw[requiredMap] || typeof raw[requiredMap] !== "object" || Array.isArray(raw[requiredMap])) {
+    throw new Error("Invalid daily analytics aggregate for " + day);
+  }
+  p55AnalyticsCount(raw.total);
+  return raw;
+}
+
+function p55AnalyticsMap(input, keyFor) {
+  if (input == null) return {};
+  if (typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid analytics count map.");
+  const out = Object.create(null);
+  for (const [key, count] of Object.entries(input)) {
+    const n = p55AnalyticsCount(count);
+    const grouped = keyFor(key);
+    if (grouped && n) out[grouped] = p55AnalyticsCount((out[grouped] || 0) + n);
+  }
+  return out;
+}
+
+function p55AnalyticsPage(raw) {
+  let u;
+  try { u = new URL(String(raw), "https://project55motors.co.uk"); }
+  catch { return { vehicle: null, category: "other" }; }
+  if (u.origin !== "https://project55motors.co.uk" && u.origin !== "https://www.project55motors.co.uk") {
+    return { vehicle: null, category: "other" };
+  }
+  const path = u.pathname.replace(/\/+$/, "") || "/";
+  // Stock URLs contain a stable Airtable record ID. Do not export the raw
+  // path, query string, referrer URL, or any user-supplied tracking parameter.
+  const match = path.match(/^\/stock\/[A-Za-z0-9_-]+-(rec[A-Za-z0-9]{14})$/i);
+  if (match) return { vehicle: match[1].toLowerCase(), category: null };
+  const lower = path.toLowerCase();
+  const categories = {
+    "/": "homepage", "/index.html": "homepage", "/inventory": "inventory",
+    "/inventory.html": "inventory", "/stock": "inventory", "/contact": "contact",
+    "/contact.html": "contact", "/about": "about", "/about.html": "about",
+    "/terms.html": "legal", "/privacy.html": "legal", "/cookies.html": "legal",
+    "/vehicle": "unmatched_vehicle", "/vehicle.html": "unmatched_vehicle"
+  };
+  return { vehicle: null, category: lower.startsWith("/stock/") ? "unmatched_vehicle" : (Object.hasOwn(categories, lower) ? categories[lower] : "other") };
+}
+
+function p55AnalyticsSource(raw) {
+  const key = String(raw || "").toLowerCase().replace(/^www\./, "").trim();
+  if (!key || key === "direct" || key === "unknown") return "direct_unknown";
+  if (["google","facebook","instagram","bing","duckduckgo","autotrader","cazoo","motors","ebay","gumtree","pistonheads","youtube"].includes(key)) return key;
+  const prefixes = {
+    "google.com": "google", "google.co.uk": "google", "facebook.com": "facebook",
+    "fb.com": "facebook", "instagram.com": "instagram", "bing.com": "bing",
+    "duckduckgo.com": "duckduckgo", "autotrader.co.uk": "autotrader",
+    "cazoo.co.uk": "cazoo", "motors.co.uk": "motors", "ebay.co.uk": "ebay",
+    "ebay.com": "ebay", "gumtree.com": "gumtree", "pistonheads.com": "pistonheads",
+    "youtube.com": "youtube", "youtu.be": "youtube"
+  };
+  for (const [domain, category] of Object.entries(prefixes)) {
+    if (key === domain || key.endsWith("." + domain)) return category;
+  }
+  return "other";
+}
+
+function p55AnalyticsAction(raw) {
+  const key = String(raw || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return P55_ANALYTICS_ACTIONS.has(key) ? key : "other_action";
+}
+
+function p55AnalyticsDayFields(day, viewsRaw, eventsRaw, syncedAt) {
+  const views = p55AnalyticsAggregate(viewsRaw, day, "byPath");
+  const events = p55AnalyticsAggregate(eventsRaw, day, "byEvent");
+  const byVehicle = p55AnalyticsMap(views?.byPath, k => p55AnalyticsPage(k).vehicle);
+  const byOther = p55AnalyticsMap(views?.byPath, k => p55AnalyticsPage(k).category);
+  const byCountry = p55AnalyticsMap(views?.byCountry, k => /^[A-Za-z]{2}$/.test(k) ? k.toUpperCase() : "unknown");
+  const bySource = p55AnalyticsMap(views?.byReferrer, p55AnalyticsSource);
+  return {
+    Date_UTC: day,
+    Page_Views: views?.total ?? 0,
+    Vehicle_Views_JSON: JSON.stringify(byVehicle),
+    Other_Pages_JSON: JSON.stringify(byOther),
+    Lead_Actions: events?.total ?? 0,
+    Action_Counts_JSON: JSON.stringify(p55AnalyticsMap(events?.byEvent, p55AnalyticsAction)),
+    Vehicle_Action_Pages_JSON: JSON.stringify(p55AnalyticsMap(events?.byPath, k => p55AnalyticsPage(k).vehicle)),
+    Countries_JSON: JSON.stringify(byCountry),
+    Traffic_Sources_JSON: JSON.stringify(bySource),
+    View_Data_Present: views !== null,
+    Event_Data_Present: events !== null,
+    Synced_UTC: syncedAt
+  };
+}
+
+async function p55SyncDailyAnalytics(env, scheduledTime) {
+  // Nothing gets created or written without an explicitly configured table ID.
+  const table = String(env.ANALYTICS_DAILY_TABLE_ID || "").trim();
+  const base = String(env.AIRTABLE_BASE_ID || "").trim();
+  if (!/^tbl[A-Za-z0-9]{14}$/.test(table) || !/^app[A-Za-z0-9]{14}$/.test(base) ||
+      !env.AIRTABLE_PAT || !env.TRAFFIC_KV) {
+    throw new Error("Analytics sync is not configured: check the table ID and existing Worker bindings.");
+  }
+  if (table === env.AIRTABLE_TABLE_NAME) throw new Error("Analytics sync must use a separate table.");
+  const instant = new Date(Number.isFinite(scheduledTime) ? scheduledTime : Date.now());
+  const utcToday = Date.UTC(instant.getUTCFullYear(), instant.getUTCMonth(), instant.getUTCDate());
+  const days = Array.from({ length: P55_ANALYTICS_WINDOW_DAYS }, (_, i) =>
+    new Date(utcToday - (P55_ANALYTICS_WINDOW_DAYS - i) * 86400000).toISOString().slice(0, 10));
+  // Two bounded bulk reads (60 keys per call). Today's partial figures are excluded.
+  const viewKeys = days.map(day => "a:day:" + day);
+  const eventKeys = days.map(day => "e:day:" + day);
+  const [views, events] = await Promise.all([
+    env.TRAFFIC_KV.get(viewKeys, { type: "json", cacheTtl: 30 }),
+    env.TRAFFIC_KV.get(eventKeys, { type: "json", cacheTtl: 30 })
+  ]);
+  if (!(views instanceof Map) || !(events instanceof Map)) throw new Error("Analytics KV bulk reads did not return maps.");
+  const syncedAt = new Date().toISOString();
+  // Validate the complete batch before issuing any external writes.
+  const records = days.map(day => ({
+    fields: p55AnalyticsDayFields(day, views.get("a:day:" + day), events.get("e:day:" + day), syncedAt)
+  }));
+  const endpoint = "https://api.airtable.com/v0/" + base + "/" + table;
+  for (let i = 0; i < records.length; i += P55_ANALYTICS_BATCH_SIZE) {
+    const batch = records.slice(i, i + P55_ANALYTICS_BATCH_SIZE);
+    const response = await fetch(endpoint, {
+      method: "PATCH",
+      headers: { Authorization: "Bearer " + env.AIRTABLE_PAT, "Content-Type": "application/json" },
+      body: JSON.stringify({ performUpsert: { fieldsToMergeOn: ["Date_UTC"] }, records: batch })
+    });
+    if (!response.ok) {
+      // No raw response body, credentials, click paths, or visitor details in logs.
+      throw new Error("Analytics Airtable upsert failed (HTTP " + response.status + "). Retrying next scheduled run is safe.");
+    }
+    const result = await response.json();
+    if (!Array.isArray(result.records) || result.records.length !== batch.length) {
+      throw new Error("Analytics Airtable upsert did not confirm the complete batch.");
+    }
+    // Keep the batch rate under Airtable's five requests per second per base.
+    if (i + P55_ANALYTICS_BATCH_SIZE < records.length) await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  console.log("Website analytics sync completed", { days: records.length, from: days[0], to: days.at(-1) });
 }
