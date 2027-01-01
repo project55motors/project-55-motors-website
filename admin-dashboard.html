@@ -498,8 +498,8 @@ fieldset[id]{scroll-margin-top:15px}
   #stockTable .stock-mobile-field-label,
   #stockTable .stock-mobile-actions,
   #stockTable .stock-action-dialog { display: none; }
-
-  @media (max-width: 960px) {
+</style>
+<style id="stockPhoneStyles" media="not all">
     body.admin-body {
       --staff-gutter: clamp(14px, 4vw, 28px);
       --staff-surface: #121c2d;
@@ -765,6 +765,116 @@ fieldset[id]{scroll-margin-top:15px}
     }
     #stockView .stock-action-list button:hover { background: #1f2d44; }
     #stockView .stock-action-list button:last-child { border-bottom-color: transparent; }
+</style>
+<style>
+  #stockView.stock-table-ready {
+    --stock-photo-width: 68px;
+    --stock-model-width: clamp(180px, 16vw, 196px);
+    --stock-actions-width: 172px;
+    --stock-pinned-edge: rgba(255,255,255,.13);
+  }
+  #stockView.stock-table-ready .admin-table :is(th, td):is(.col-photo, .col-make, .col-actions) {
+    background: var(--admin-sticky-bg) !important;
+    box-shadow: none;
+  }
+  #stockView.stock-table-ready .admin-table :is(th, td).col-photo {
+    left: 0;
+    width: var(--stock-photo-width);
+    min-width: var(--stock-photo-width);
+    max-width: var(--stock-photo-width);
+    padding-inline: 10px;
+  }
+  #stockView.stock-table-ready .admin-table :is(th, td).col-make {
+    left: var(--stock-photo-width);
+    width: var(--stock-model-width);
+    min-width: var(--stock-model-width);
+    box-shadow: 1px 0 var(--stock-pinned-edge);
+  }
+  #stockView.stock-table-ready .admin-table td.col-make .admin-cell-input {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+  #stockView.stock-table-ready .admin-table :is(th, td).col-actions {
+    position: sticky;
+    right: 0;
+    z-index: 8;
+    width: var(--stock-actions-width);
+    min-width: var(--stock-actions-width);
+    padding-inline: 10px;
+    box-shadow: -1px 0 var(--stock-pinned-edge);
+  }
+  #stockView.stock-table-ready .admin-table th.col-actions { z-index: 10; }
+  #stockView.stock-table-ready .admin-thumb { width: 48px; height: 42px; border-radius: 7px; box-shadow: none; }
+
+  #stockView.stock-table-ready #stockTable .stock-table-actions-ready > .col-actions > div {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px !important;
+  }
+  #stockView.stock-table-ready #stockTable .stock-table-actions-ready > .col-actions > div > button:not(.stock-row-primary, .stock-mobile-actions) { display: none; }
+  #stockView.stock-table-ready #stockTable .stock-table-actions-ready .stock-mobile-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #stockView.stock-table-ready .stock-table-actions-ready :is(.stock-row-primary, .stock-mobile-actions) {
+    min-height: 38px;
+    padding: 7px 5px;
+    border-radius: 8px;
+    box-shadow: none;
+    font-size: 13px;
+  }
+  #stockTableActionsMenu[hidden] { display: none; }
+  #stockTableActionsMenu:not([hidden]) {
+    position: fixed;
+    inset: auto;
+    top: var(--stock-menu-top, 12px);
+    right: var(--stock-menu-right, 12px);
+    z-index: 100;
+    display: block;
+    width: min(264px, var(--stock-menu-max-width, calc(100vw - 24px)));
+    max-height: var(--stock-menu-max-height, min(440px, calc(100dvh - 24px)));
+    margin: 0;
+    padding: 10px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid #455a78;
+    border-radius: 10px;
+    background: #152237;
+    color: #eef3fc;
+    box-shadow: 0 12px 35px #030710b0;
+  }
+  #stockTableActionsMenu .stock-action-dialog-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 0 3px 6px; }
+  #stockTableActionsMenu .stock-action-dialog-head h2 { margin: 0; font-size: 15px; }
+  #stockTableActionsMenu .stock-action-list { display: grid; }
+  #stockTableActionsMenu .admin-btn {
+    min-height: 36px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    box-shadow: none;
+    font-size: 13px;
+  }
+  #stockTableActionsMenu .stock-action-list .admin-btn {
+    border-color: transparent transparent rgba(255,255,255,.13);
+    background: transparent;
+    text-align: left;
+  }
+  #stockTableActionsMenu .stock-action-list .stock-menu-status-start { margin-top: 6px; }
+  #stockTableActionsMenu .stock-action-list .admin-btn:hover { background: #21334e; }
+  #stockTableActionsMenu .stock-action-list .admin-btn:last-child { border-bottom-color: transparent; }
+
+  @media (max-width: 560px) {
+    #stockView.stock-table-ready .admin-table :is(th, td):is(.col-photo, .col-make, .col-actions) {
+      position: static;
+      inset: auto;
+      box-shadow: none;
+    }
+  }
+
+  @media (any-pointer: coarse) {
+    #stockView.stock-table-ready .stock-table-actions-ready :is(.stock-row-primary, .stock-mobile-actions),
+    #stockTableActionsMenu .admin-btn { min-height: 44px; }
   }
 </style>
 </head>
@@ -1154,6 +1264,6 @@ fieldset[id]{scroll-margin-top:15px}
 
 <script src="/vendor/jspdf.umd.min.js?v=3.0.4" defer></script>
 <script src="/admin-dashboard.js?v=purchase-scan-3" defer></script>
-<script src="/admin-stock-mobile.js?v=2" defer></script>
+<script src="/admin-stock-mobile.js?v=6" defer></script>
 </body>
 </html>

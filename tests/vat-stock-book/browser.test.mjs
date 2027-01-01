@@ -9,8 +9,12 @@ import path from 'node:path';
 // suite cannot reach Airtable, OpenAI, the production site, or any live record.
 // Install Playwright and a Chromium browser to run it on another machine.
 const require=createRequire(import.meta.url);
-let chromium;
-try { ({chromium}=require('playwright')); } catch {}
+let chromium,iphone;
+try {
+ const playwright=require('playwright');
+ chromium=playwright.chromium;
+ iphone=playwright.devices['iPhone 13'];
+} catch {}
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const executable=process.env.CHROMIUM_PATH||'/usr/bin/chromium';
 let hasBrowser=false;
@@ -24,7 +28,7 @@ const cars=[
 const purchase={purchaseDate:'2026-09-10',purchaseClass:'margin',supplierType:'private',supplierName:'Test seller',supplierAddress:'1 Example Street',purchaseInvoice:'TEST-P-1',purchaseEvidence:'Test fixture invoice',purchasePrice:'6000.00',purchaseInvoiceChecked:true,eligibilityConfirmed:true};
 
 async function setup(browser,options={}) {
- const context=await browser.newContext();
+ const context=await browser.newContext(options.context);
  const page=await context.newPage();
  const calls=[], errors=[], dialogs=[];
  page.on('pageerror',e=>errors.push(e.message));
@@ -64,7 +68,7 @@ async function setup(browser,options={}) {
   return route.fulfill({status:200,body:'',contentType:p.endsWith('.js')?'text/javascript':'text/plain'});
  });
  await page.goto('https://vat-workflow.test/admin-dashboard.html');
- await page.waitForSelector('#stockTable tr[data-id="recOld"]');
+ await page.waitForSelector('#stockTable tr[data-id="recOld"]',{state:'attached'});
  return {page,calls,errors,dialogs,close:()=>context.close()};
 }
 
@@ -73,15 +77,68 @@ async function blankAccounting(page) {
  assert.deepEqual(values,{purchaseDate:'',purchasePrice:'',purchaseClass:'',supplierType:'',supplierName:'',saleDate:'',salePrice:'',salesInvoice:'',buyerName:''});
 }
 
-test('real Chromium: old-stock Sold action opens blank accounting form without updating Cars',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
+async function stockAction(page,id,name) {
+ const row=page.locator(`tr[data-id="${id}"]`);
+ await row.getByRole('button',{name:'Actions',exact:true}).click();
+ await page.getByRole('dialog',{name:'Vehicle actions'}).getByRole('button',{name,exact:true}).click();
+}
+
+test('narrow PC and iPad windows keep the horizontal stock table',{skip:!enabled},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ const viewport={width:390,height:844};
+ const iPadUserAgent='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+ try {
+  for(const context of [{viewport},{viewport,userAgent:iPadUserAgent,isMobile:true,hasTouch:true}]) {
+   const {page,close}=await setup(browser,{context});
+   try {
+    await page.locator('#stockView.stock-table-ready').waitFor();
+    assert.equal(await page.locator('#stockMobileList').isVisible(),false);
+    const wrap=page.locator('#stockView .admin-table-wrap');
+    assert(await wrap.evaluate(el=>el.scrollWidth>el.clientWidth));
+    await wrap.evaluate(el=>{el.scrollLeft=250;});
+    assert(await wrap.evaluate(el=>el.scrollLeft>0));
+   }finally{await close();}
+  }
+ }finally{await browser.close();}
+});
+
+test('tablet Actions reopens outside the stock scroll area without a native modal',{skip:!enabled},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ const {page,calls,errors,close}=await setup(browser,{context:{viewport:{width:820,height:1180},hasTouch:true}});
+ try {
+  const trigger=page.locator('tr[data-id="recOld"]').getByRole('button',{name:'Actions',exact:true});
+  await page.locator('#stockView .admin-table-wrap').evaluate(el=>{el.scrollLeft=450;});
+  await page.evaluate(()=>{HTMLDialogElement.prototype.showModal=undefined;});
+  await trigger.tap();
+  const menu=page.getByRole('dialog',{name:'Vehicle actions'});
+  await menu.waitFor();
+  assert.equal(await menu.evaluate(el=>el.parentElement===document.body),true);
+  const labels=['Accounts','Scan document','PDI checklist','Generate AI advert copy','Mark inactive','Mark available'];
+  assert.deepEqual(await menu.locator('.stock-action-list button').allTextContents(),labels);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+  assert.equal(await trigger.evaluate(el=>document.activeElement===el),true);
+  await trigger.evaluate(el=>{el.click();el.click();el.click();});
+  assert.deepEqual(await menu.locator('.stock-action-list button').allTextContents(),labels);
+  assert.deepEqual(errors,[]);
+  assert.equal(calls.some(c=>c.method==='POST'),false);
+ }finally{await close();await browser.close();}
+});
+
+test('real Chromium: Sold opens blank accounting and carries the unsaved asking price',{skip:!enabled&&'Playwright or Chromium unavailable'},async()=>{
  const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
  const {page,calls,errors,close}=await setup(browser);
  try {
-  await page.locator('tr[data-id="recOld"] button', {hasText:'Mark sold'}).click();
+  const row=page.locator('tr[data-id="recOld"]');
+  assert.deepEqual(await row.locator('td.col-actions').getByRole('button').allTextContents(),['Save','Actions']);
+  await row.locator('td.col-price input').fill('10000');
+  await row.locator('td.col-status select').selectOption('Sold');
   await page.waitForSelector('#vatDialog[open]');
   assert.equal(await page.locator('#vat-section-Sale').isVisible(),true);
   assert.equal(await page.locator('[name="registration"]').inputValue(),'OLD 123');
   await blankAccounting(page);
+  await page.getByRole('tab',{name:'Advert',exact:true}).click();
+  assert.equal(await page.locator('[name="advert_Price"]').inputValue(),'10000.00');
   assert.equal(calls.some(c=>c.method==='POST'),false);
   assert.deepEqual(errors,[]);
  }finally{await close();await browser.close();}
@@ -96,6 +153,34 @@ test('real Chromium: Sold dropdown routes to the same form and restores availabi
   assert.equal(await page.locator('tr[data-id="recOld"] td.col-status select').inputValue(),'Available');
   await blankAccounting(page);
   assert.equal(calls.some(c=>c.path.startsWith('/api/update/')),false);
+  assert.deepEqual(errors,[]);
+ }finally{await close();await browser.close();}
+});
+
+test('real Chromium: availability shortcuts send only Status, while Save submits other row edits',{skip:!enabled},async()=>{
+ const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
+ const updatePath='/api/update/recOld';
+ const {page,calls,errors,close}=await setup(browser,{api:({path})=>{
+  if(path===updatePath||path==='/api/stock/refresh')return {body:{ok:true}};
+ }});
+ try {
+  const row=page.locator('tr[data-id="recOld"]');
+  for(const status of ['Inactive','Available']) {
+   await row.locator('td.col-price input').fill('10000');
+   await stockAction(page,'recOld',`Mark ${status.toLowerCase()}`);
+   await row.locator(`td.col-status option:checked[value="${status}"]`).waitFor({state:'attached'});
+   assert.equal(await row.locator('td.col-price input').inputValue(),'9999');
+  }
+  const updates=()=>calls.filter(c=>c.path===updatePath).map(c=>c.body);
+  assert.deepEqual(updates(),[{Status:'Inactive'},{Status:'Available'}]);
+  await row.locator('td.col-price input').fill('10000');
+  await row.locator('td.col-status select').selectOption('Inactive');
+  const saved=page.waitForResponse(r=>new URL(r.url()).pathname===updatePath);
+  await row.getByRole('button',{name:'Save',exact:true}).click();
+  await saved;
+  assert.equal(updates().length,3);
+  assert.equal(updates()[2].Status,'Inactive');
+  assert.equal(updates()[2].Price,10000);
   assert.deepEqual(errors,[]);
  }finally{await close();await browser.close();}
 });
@@ -174,7 +259,7 @@ test('real Chromium: verified historical review leaves VAT screen and exports, a
   assert.match(exported,/Stock number/);
   assert.doesNotMatch(exported,/HIST-22|2026-10-22|Example recovered vehicle|SOLD 456/);
   await page.locator('.admin-tab[data-view="stock"]').click();
-  await page.locator('tr[data-id="recSold"] button').filter({hasText:/^Accounts$/}).click();
+  await stockAction(page,'recSold','Accounts');
   await page.waitForSelector('#vatHistoryDialog[open]');
   await page.waitForSelector('#vatHistoricalOutcome:not([hidden])');
   assert.match(await page.locator('#vatHistoricalFacts').textContent(),/2026-10-22/);
@@ -202,7 +287,7 @@ test('real Chromium: enrollment then rejected sale preserves typed fields and su
  const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
  const {page,calls,errors,close}=await setup(browser);
  try {
-  await page.locator('tr[data-id="recSold"] button').filter({hasText:/^Accounts$/}).click();
+  await stockAction(page,'recSold','Accounts');
   await page.waitForSelector('#vatDialog[open]');
   await page.evaluate(data=>{
    for(const [key,value]of Object.entries({...data,buyerName:'Test buyer',buyerAddress:'2 Example Street',saleDate:'2026-12-05',salePrice:'7000.00',saleEvidence:'Retained test sale invoice',saleConfirmed:true})) {
@@ -266,9 +351,7 @@ test('Scan document on an existing stock row preserves manual data and requires 
   await page.setViewportSize({width:820,height:1180});
   page.setDefaultTimeout(5000);
   assert.equal(await page.locator('tr[data-id="recSold"]').getByRole('button',{name:'Scan document',includeHidden:true}).count(),0);
-  await page.locator('.stock-mobile-card[data-id="recOld"]').click();
-  await page.locator('tr[data-id="recOld"] .stock-mobile-actions').click();
-  await page.locator('dialog.stock-action-dialog').getByRole('button',{name:'Scan document'}).click();
+  await stockAction(page,'recOld','Scan document');
   await page.getByLabel('Vehicle document').setInputFiles({name:'purchase.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
   await page.getByText('Send to OpenAI & read',{exact:true}).click();
   await page.getByText('Fill selected fields',{exact:true}).click();
@@ -289,15 +372,13 @@ test('BCA review requires verified registration and matching VIN before draft tr
  const browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']});
  try{
   const vin='ABC12345678901234';
-  const {page,calls,errors}=await setup(browser,{api:({path})=>{
+  const {page,calls,errors}=await setup(browser,{context:iphone,api:({path})=>{
    if(path==='/api/vat/car/recOld')return {body:{vehicle:{...cars[0],vin,VIN:vin,Registration:'AB12 CDE'},record:null}};
    if(path==='/api/document-draft')return {body:{draft:{registration:'PR9L5J',vin,hammer:'100',fees:'25',purchasePrice:'125',supplierName:'BCA',supplierStockNo:'ACCOUNT/TEST',vehicleLine:'PR9L5J/U048PR AB12 CDE Test vehicle',purchaseInvoice:'REF55'}}};
   }});
-  await page.setViewportSize({width:820,height:1180});
   page.setDefaultTimeout(5000);
   await page.locator('.stock-mobile-card[data-id="recOld"]').click();
-  await page.locator('tr[data-id="recOld"] .stock-mobile-actions').click();
-  await page.locator('dialog.stock-action-dialog').getByRole('button',{name:'Scan document'}).click();
+  await stockAction(page,'recOld','Scan document');
   await page.getByLabel('Vehicle document').setInputFiles({name:'purchase.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
   await page.getByText('Send to OpenAI & read',{exact:true}).click();
   const apply=page.getByText('Fill selected fields',{exact:true});
